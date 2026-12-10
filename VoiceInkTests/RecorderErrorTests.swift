@@ -4,11 +4,13 @@ import Testing
 @testable import VoiceInk
 
 struct RecorderErrorTests {
-    @Test func hardwareNotRunningFromAnyStartStepMeansAudioSystemIsStuck() {
+    @Test func hardwareNotRunningFromStartOrDeviceSwitchMeansAudioSystemIsStuck() {
         let failures: [CoreAudioRecorderError] = [
             .failedToStart(status: kAudioHardwareNotRunningError),
             .failedToInitialize(status: kAudioHardwareNotRunningError),
             .failedToSetDevice(status: kAudioHardwareNotRunningError),
+            .failedToGetDeviceFormat(status: kAudioHardwareNotRunningError),
+            .failedToSetFormat(status: kAudioHardwareNotRunningError),
         ]
 
         for failure in failures {

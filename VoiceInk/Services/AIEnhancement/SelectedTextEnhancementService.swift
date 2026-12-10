@@ -78,7 +78,7 @@ final class SelectedTextEnhancementService {
             notify(String(localized: "Selected text enhanced"), type: .success, duration: 2.0)
             // The selection may be a watched paste; the rewrite must not reach Auto Learn as user edits.
             await AutoLearnService.shared.recordingDidStart()
-            CursorPaster.startPasteAtCursor(enhanced)
+            CursorPaster.startPasteAtCursor(enhanced, replacing: inputText)
         } catch {
             logger.error("Enhancement failed: \(error.localizedDescription, privacy: .private)")
             notify(String.localizedStringWithFormat(String(localized: "Enhancement failed: %@"), error.localizedDescription), type: .error)

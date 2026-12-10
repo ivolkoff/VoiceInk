@@ -236,10 +236,19 @@ class Recorder: NSObject, ObservableObject {
 
         // Notify the user about the recording failure
         await MainActor.run {
-            NotificationManager.shared.showNotification(
-                title: String.localizedStringWithFormat(String(localized: "Recording Failed: %@"), error.localizedDescription),
-                type: .error
-            )
+            if RecorderError(startFailure: error) == .audioSystemNotRunning {
+                NotificationManager.shared.showNotification(
+                    title: String(localized: "macOS audio stopped responding. Restart audio, then try recording again."),
+                    type: .error,
+                    duration: 15,
+                    actionButton: (label: String(localized: "Restart Audio"), action: Recorder.restartCoreAudio)
+                )
+            } else {
+                NotificationManager.shared.showNotification(
+                    title: String.localizedStringWithFormat(String(localized: "Recording Failed: %@"), error.localizedDescription),
+                    type: .error
+                )
+            }
             onRecordingFailed?(error)
         }
     }

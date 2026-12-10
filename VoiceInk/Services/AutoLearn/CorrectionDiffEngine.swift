@@ -39,6 +39,9 @@ enum CorrectionDiffEngine {
             return []
         }
 
+        guard keepsMostWords(originalSegments: originalSegments, correctedSegments: correctedSegments)
+        else { return [] }
+
         let hunks = segmentHunks(from: originalSegments, to: correctedSegments)
         var seen = Set<String>()
         var results: [DetectedCorrectionCandidate] = []
@@ -118,6 +121,32 @@ enum CorrectionDiffEngine {
         }
 
         return results
+    }
+
+    static func keepsMostWords(original: String, corrected: String) -> Bool {
+        keepsMostWords(
+            originalSegments: segments(in: AutoLearnTextNormalizer.accessibilityComparable(original)),
+            correctedSegments: segments(in: AutoLearnTextNormalizer.accessibilityComparable(corrected))
+        )
+    }
+
+    private static func keepsMostWords(originalSegments: [TextSegment], correctedSegments: [TextSegment]) -> Bool {
+        func spacedWords(_ segments: [TextSegment]) -> [String] {
+            segments.filter { !$0.isBoundary && !$0.text.unicodeScalars.contains(where: isCompactScriptScalar) }
+                .map { $0.text.lowercased() }
+        }
+        let original = spacedWords(originalSegments)
+        guard !original.isEmpty else { return true }
+        let corrected = spacedWords(correctedSegments)
+        // A single dictated word can still have a spelling correction.
+        if original.count == 1, corrected.count == 1 {
+            let source = Array(original[0])
+            let destination = Array(corrected[0])
+            let difference = destination.difference(from: source)
+            return max(difference.removals.count, difference.insertions.count) * 2
+                <= max(source.count, destination.count)
+        }
+        return corrected.difference(from: original).removals.count * 2 <= original.count
     }
 
     private static func segments(in text: String) -> [TextSegment] {

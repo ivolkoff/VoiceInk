@@ -12,6 +12,7 @@ enum ModelFilter: String, CaseIterable, Identifiable {
 }
 
 struct ModelManagementView: View {
+    var searchModelName: String? = nil
     @EnvironmentObject private var whisperModelManager: WhisperModelManager
     @EnvironmentObject private var fluidAudioModelManager: FluidAudioModelManager
     @EnvironmentObject private var transcriptionModelManager: TranscriptionModelManager
@@ -41,17 +42,21 @@ struct ModelManagementView: View {
     }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                if SystemArchitecture.isIntelMac {
-                    intelMacWarningBanner
-                }
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    if SystemArchitecture.isIntelMac {
+                        intelMacWarningBanner
+                    }
 
-                defaultModelSection
-                languageSelectionSection
-                availableModelsSection
+                    defaultModelSection
+                    languageSelectionSection
+                    availableModelsSection
+                }
+                .padding(40)
             }
-            .padding(40)
+            .onAppear { focusSearchModel(proxy: proxy) }
+            .onChange(of: searchModelName) { _, _ in focusSearchModel(proxy: proxy) }
         }
         .frame(minWidth: 600, minHeight: 500)
         .background(Color(NSColor.controlBackgroundColor))
@@ -66,6 +71,18 @@ struct ModelManagementView: View {
                 secondaryButton: .cancel()
             )
         }
+    }
+
+    private func focusSearchModel(proxy: ScrollViewProxy) {
+        guard let searchModelName,
+              let model = transcriptionModelManager.allAvailableModels.first(where: { $0.name == searchModelName }) else { return }
+        switch model.provider {
+        case .custom: selectedFilter = .custom
+        case .whisper, .fluidAudio, .nativeApple: selectedFilter = .local
+        default: selectedFilter = .cloud
+        }
+        // Wait for the chosen catalog filter to lay out its cards.
+        DispatchQueue.main.async { proxy.scrollTo(searchModelName, anchor: .center) }
     }
 
     private var settingsPanelContent: some View {
@@ -225,6 +242,13 @@ struct ModelManagementView: View {
                                 customModelToEdit = customModel
                             } : nil
                         )
+                        .id(model.name)
+                        .overlay {
+                            if model.name == searchModelName {
+                                RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 2)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                     }
                     
                     // Import button as a card at the end of the Local list

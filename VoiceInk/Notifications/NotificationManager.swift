@@ -6,10 +6,12 @@ class NotificationManager {
 
     private var notificationWindow: NSPanel?
     private var dismissTimer: Timer?
+    private var notificationID: UUID?
 
     private init() {}
 
     @MainActor
+    @discardableResult
     func showNotification(
         title: String,
         type: AppNotificationView.NotificationType,
@@ -17,7 +19,9 @@ class NotificationManager {
         isLoading: Bool = false,
         onTap: (() -> Void)? = nil,
         actionButton: (label: String, action: () -> Void)? = nil
-    ) {
+    ) -> UUID {
+        let id = UUID()
+        notificationID = id
         dismissTimer?.invalidate()
         dismissTimer = nil
 
@@ -37,7 +41,7 @@ class NotificationManager {
             duration: duration,
             onClose: { [weak self] in
                 Task { @MainActor in
-                    self?.dismissNotification()
+                    self?.dismissNotification(id: id)
                 }
             },
             onTap: onTap,
@@ -80,9 +84,10 @@ class NotificationManager {
                 withTimeInterval: duration,
                 repeats: false
             ) { [weak self] _ in
-                self?.dismissNotification()
+                self?.dismissNotification(id: id)
             }
         }
+        return id
     }
 
     @MainActor
@@ -104,7 +109,9 @@ class NotificationManager {
     }
 
     @MainActor
-    func dismissNotification() {
+    func dismissNotification(id: UUID? = nil) {
+        if let id, notificationID != id { return }
+        notificationID = nil
         guard let window = notificationWindow else { return }
         
         notificationWindow = nil

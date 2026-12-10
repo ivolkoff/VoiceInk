@@ -309,6 +309,7 @@ class TranscriptionPipeline {
         }
 
         if var textToPaste = finalPastedText,
+           !textToPaste.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
            transcription.transcriptionStatus == TranscriptionStatus.completed.rawValue {
             if case .trialExpired = licenseViewModel.licenseState {
                 textToPaste = """
@@ -353,7 +354,11 @@ class TranscriptionPipeline {
 
                 let appendSpace = selectionPasteMode == nil && UserDefaults.standard.bool(forKey: "AppendTrailingSpace")
                 let pastedText = textToPaste + (appendSpace ? " " : "")
-                let pasteOutcome = await CursorPaster.startPasteAtCursor(pastedText).value
+                let expectedSelection = selectionEdit.flatMap { capture -> String? in
+                    if case .edit(let context) = capture { return context.text }
+                    return nil
+                }
+                let pasteOutcome = await CursorPaster.startPasteAtCursor(pastedText, replacing: expectedSelection).value
                 let autoSendKey = PowerModeManager.shared.currentActiveConfiguration?.autoSendKey
 
                 // Record the exact paste so the re-transcribe-last hotkey can safely replace it.
@@ -373,7 +378,7 @@ class TranscriptionPipeline {
 
                 SoundManager.shared.playStopSound()
                 await restorePromptDetectionSettingsAndDismiss {
-                    if let autoSendKey, autoSendKey.isEnabled {
+                    if let autoSendKey, autoSendKey.isEnabled, pasteOutcome.result.didPostPasteCommand {
                         Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 500_000_000)
                             // Return submits and clears the field; that is not a correction to learn.

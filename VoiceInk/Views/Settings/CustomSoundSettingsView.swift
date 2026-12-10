@@ -35,6 +35,24 @@ struct CustomSoundSettingsView: View {
         let fileName = customSoundManager.getSoundDisplayName(for: type)
 
         HStack(spacing: 8) {
+            Slider(value: Binding(
+                get: { customSoundManager.volume(for: type) },
+                set: { customSoundManager.setVolume($0, for: type) }
+            ), in: 0...1) {
+                if type == .start {
+                    Text("Start sound volume")
+                } else {
+                    Text("Stop sound volume")
+                }
+            }
+            .labelsHidden()
+            .frame(width: 100)
+            .accessibilityValue(Text(customSoundManager.volume(for: type), format: .percent.precision(.fractionLength(0))))
+
+            Text(customSoundManager.volume(for: type), format: .percent.precision(.fractionLength(0)))
+                .monospacedDigit()
+                .frame(width: 38, alignment: .trailing)
+
             Picker("Sound", selection: soundSelectionBinding(for: type)) {
                 ForEach(CustomSoundManager.BuiltInSound.allCases) { sound in
                     Text(sound.displayName).tag(SoundMenuSelection.builtIn(sound))

@@ -1,24 +1,47 @@
 import ApplicationServices
 import Foundation
 
+enum AutoLearnObservedEvent: Sendable {
+    case focus
+    /// The pasted-into field's text changed.
+    case value
+    /// Return or Enter was pressed: the text was committed (usually sent).
+    case commit
+
+    static func isSubmitKey(_ keyCode: Int64, flags: CGEventFlags, isRepeat: Bool) -> Bool {
+        [36, 76].contains(keyCode) && !flags.contains(.maskShift) && !isRepeat
+    }
+}
+
 private final class AutoLearnFocusCallbackBridge: @unchecked Sendable {
     let token: AutoLearnPasteToken
-    let handler: @Sendable (AutoLearnPasteToken) -> Void
+    let handler: @Sendable (AutoLearnPasteToken, AutoLearnObservedEvent) -> Void
 
-    init(token: AutoLearnPasteToken, handler: @escaping @Sendable (AutoLearnPasteToken) -> Void) {
+    init(token: AutoLearnPasteToken,
+        handler: @escaping @Sendable (AutoLearnPasteToken, AutoLearnObservedEvent) -> Void) {
         self.token = token
         self.handler = handler
     }
 
-    func notify() {
-        handler(token)
+    func notify(_ event: AutoLearnObservedEvent) {
+        handler(token, event)
     }
 }
-
-private let autoLearnFocusCallback: AXObserverCallback = { _, _, _, refcon in
+private let autoLearnFocusCallback: AXObserverCallback = { _, _, notification, refcon in
     guard let refcon else { return }
     let bridge = Unmanaged<AutoLearnFocusCallbackBridge>.fromOpaque(refcon).takeUnretainedValue()
-    bridge.notify()
+    bridge.notify(CFEqual(notification, kAXValueChangedNotification as CFString) ? .value : .focus)
+}
+private let autoLearnCommitKeyCallback: CGEventTapCallBack = { _, type, event, refcon in
+    // 36 is Return, 76 is the keypad Enter key.
+    if type == .keyDown, let refcon,
+        AutoLearnObservedEvent.isSubmitKey(
+            event.getIntegerValueField(.keyboardEventKeycode), flags: event.flags,
+            isRepeat: event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
+    {
+        Unmanaged<AutoLearnFocusCallbackBridge>.fromOpaque(refcon).takeUnretainedValue().notify(.commit)
+    }
+    return Unmanaged.passUnretained(event)
 }
 
 final class AutoLearnFocusObserver: @unchecked Sendable {
@@ -31,10 +54,12 @@ final class AutoLearnFocusObserver: @unchecked Sendable {
     private let lock = NSLock()
     private var state = State()
 
+    /// Watches focus in the app, text changes in `targetElement`, and Return/Enter.
     func start(
         processID: pid_t,
+        targetElement: AXUIElement,
         token: AutoLearnPasteToken,
-        handler: @escaping @Sendable (AutoLearnPasteToken) -> Void
+        handler: @escaping @Sendable (AutoLearnPasteToken, AutoLearnObservedEvent) -> Void
     ) {
         stop()
 
@@ -48,6 +73,7 @@ final class AutoLearnFocusObserver: @unchecked Sendable {
         let thread = Thread { [weak self] in
             self?.run(
                 processID: processID,
+                targetElement: targetElement,
                 token: token,
                 generation: generation,
                 handler: handler
@@ -79,9 +105,10 @@ final class AutoLearnFocusObserver: @unchecked Sendable {
 
     private func run(
         processID: pid_t,
+        targetElement: AXUIElement,
         token: AutoLearnPasteToken,
         generation: UUID,
-        handler: @escaping @Sendable (AutoLearnPasteToken) -> Void
+        handler: @escaping @Sendable (AutoLearnPasteToken, AutoLearnObservedEvent) -> Void
     ) {
         autoreleasepool {
             let appElement = AXUIElementCreateApplication(processID)
@@ -110,7 +137,10 @@ final class AutoLearnFocusObserver: @unchecked Sendable {
                 }
             }
 
-            guard !registeredNotifications.isEmpty else {
+            let observesValue = AXObserverAddNotification(
+                observer, targetElement, kAXValueChangedNotification as CFString, refcon) == .success
+
+            guard !registeredNotifications.isEmpty || observesValue else {
                 Unmanaged<AutoLearnFocusCallbackBridge>.fromOpaque(refcon).release()
                 clearState(for: generation)
                 return
@@ -120,16 +150,32 @@ final class AutoLearnFocusObserver: @unchecked Sendable {
             let source = AXObserverGetRunLoopSource(observer)
             CFRunLoopAddSource(runLoop, source, .defaultMode)
 
+            // Listen-only: keystrokes are never delayed or changed.
+            let commitTap = CGEvent.tapCreate(
+                tap: .cgSessionEventTap, place: .tailAppendEventTap, options: .listenOnly,
+                eventsOfInterest: CGEventMask(1 << CGEventType.keyDown.rawValue),
+                callback: autoLearnCommitKeyCallback, userInfo: refcon)
+            let commitSource = commitTap.flatMap { CFMachPortCreateRunLoopSource(kCFAllocatorDefault, $0, 0) }
+            if let commitSource { CFRunLoopAddSource(runLoop, commitSource, .defaultMode) }
+            func removeSources() {
+                CFRunLoopRemoveSource(runLoop, source, .defaultMode)
+                if let commitSource { CFRunLoopRemoveSource(runLoop, commitSource, .defaultMode) }
+                if let commitTap { CFMachPortInvalidate(commitTap) }
+                for notification in registeredNotifications {
+                    AXObserverRemoveNotification(observer, appElement, notification as CFString)
+                }
+                if observesValue {
+                    AXObserverRemoveNotification(observer, targetElement, kAXValueChangedNotification as CFString)
+                }
+            }
+
             let shouldRun = withLock { () -> Bool in
                 guard state.shouldRun, state.generation == generation else { return false }
                 state.runLoop = runLoop
                 return true
             }
             guard shouldRun else {
-                CFRunLoopRemoveSource(runLoop, source, .defaultMode)
-                for notification in registeredNotifications {
-                    AXObserverRemoveNotification(observer, appElement, notification as CFString)
-                }
+                removeSources()
                 Unmanaged<AutoLearnFocusCallbackBridge>.fromOpaque(refcon).release()
                 clearState(for: generation)
                 return
@@ -143,10 +189,7 @@ final class AutoLearnFocusObserver: @unchecked Sendable {
                 isRunning = withLock { state.shouldRun && state.generation == generation }
             }
 
-            CFRunLoopRemoveSource(runLoop, source, .defaultMode)
-            for notification in registeredNotifications {
-                AXObserverRemoveNotification(observer, appElement, notification as CFString)
-            }
+            removeSources()
             Unmanaged<AutoLearnFocusCallbackBridge>.fromOpaque(refcon).release()
             clearState(for: generation)
         }

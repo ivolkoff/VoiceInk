@@ -60,6 +60,7 @@ enum ConfigurationType {
 let commonEmojis = ["🏢", "🏠", "💼", "🎮", "📱", "📺", "🎵", "📚", "✏️", "🎨", "🧠", "⚙️", "💻", "🌐", "📝", "📊", "🔍", "💬", "📈", "🔧"]
 
 struct PowerModeView: View {
+    var searchModeID: UUID? = nil
     @StateObject private var powerModeManager = PowerModeManager.shared
     @EnvironmentObject private var enhancementService: AIEnhancementService
     @EnvironmentObject private var aiService: AIService
@@ -192,6 +193,8 @@ struct PowerModeView: View {
                 .background(Color(NSColor.controlBackgroundColor))
             }
             .background(Color(NSColor.controlBackgroundColor))
+            .onAppear { openSearchMode() }
+            .onChange(of: searchModeID) { _, _ in openSearchMode() }
             .slidingPanel(isPresented: .init(
                 get: { isPanelOpen },
                 set: { if !$0 { closePanel() } }
@@ -207,6 +210,12 @@ struct PowerModeView: View {
             ), width: 400) {
                 ReorderPanelView(powerModeManager: powerModeManager, onDismiss: closeReorderPanel)
             }
+    }
+
+    private func openSearchMode() {
+        if let searchModeID, let config = powerModeManager.getConfiguration(with: searchModeID) {
+            openPanel(mode: .edit(config))
+        }
     }
 
     private func openPanel(mode: ConfigurationMode) {

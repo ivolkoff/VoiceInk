@@ -181,6 +181,8 @@ class ImportExportService {
             audioRetentionPeriod: UserDefaults.standard.integer(forKey: keyAudioRetentionPeriod),
 
             isSoundFeedbackEnabled: soundManager.isEnabled,
+            startSoundVolume: CustomSoundManager.shared.volume(for: .start),
+            stopSoundVolume: CustomSoundManager.shared.volume(for: .stop),
             isSystemMuteEnabled: mediaController.isSystemMuteEnabled,
             isPauseMediaEnabled: playbackController.isPauseMediaEnabled,
             audioResumptionDelay: mediaController.audioResumptionDelay,

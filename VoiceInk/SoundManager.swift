@@ -40,19 +40,25 @@ class SoundManager: ObservableObject {
 
     func playStartSound() {
         guard isSoundFeedbackEnabled else { return }
-        playbackEngine.playStartSound()
+        playbackEngine.playStartSound(level: CustomSoundManager.shared.volume(for: .start))
     }
 
     func playStopSound() {
         guard isSoundFeedbackEnabled else { return }
-        playbackEngine.playStopSound()
+        playbackEngine.playStopSound(level: CustomSoundManager.shared.volume(for: .stop))
     }
     
     func playEscSound() {
         guard isSoundFeedbackEnabled else { return }
-        playbackEngine.playEscSound()
+        let sounds = CustomSoundManager.shared
+        playbackEngine.playEscSound(level: Self.cancelVolume(start: sounds.volume(for: .start), stop: sounds.volume(for: .stop)))
     }
     
+    // A zero Stop level mutes that sound; Cancel then follows Start.
+    nonisolated static func cancelVolume(start: Double, stop: Double) -> Double {
+        stop > 0 ? stop : start
+    }
+
     var isEnabled: Bool {
         get { isSoundFeedbackEnabled }
         set {

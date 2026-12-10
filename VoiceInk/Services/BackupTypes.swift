@@ -95,6 +95,8 @@ struct GeneralBackup: Codable {
     let audioRetentionPeriod: Int?
 
     let isSoundFeedbackEnabled: Bool?
+    let startSoundVolume: Double?
+    let stopSoundVolume: Double?
     let isSystemMuteEnabled: Bool?
     let isPauseMediaEnabled: Bool?
     let audioResumptionDelay: Double?

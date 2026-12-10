@@ -67,6 +67,10 @@ struct ContentView: View {
     @EnvironmentObject private var recordingShortcutManager: RecordingShortcutManager
     @AppStorage("powerModeUIFlag") private var powerModeUIFlag = false
     @State private var selectedView: ViewType? = .metrics
+    @State private var searchQuery = ""
+    @State private var searchModelName: String?
+    @State private var searchModeID: UUID?
+    @ObservedObject private var powerModeManager = PowerModeManager.shared
     let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
     @StateObject private var licenseViewModel = LicenseViewModel()
 
@@ -125,11 +129,14 @@ struct ContentView: View {
                     }
                 }
             }
+            .searchable(text: $searchQuery, placement: .sidebar, prompt: "Search Settings, Models, Modes")
             .listStyle(.sidebar)
             .navigationTitle("VoiceInk")
             .navigationSplitViewColumnWidth(210)
         } detail: {
-            if let selectedView = selectedView {
+            if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                searchResultsView
+            } else if let selectedView = selectedView {
                 detailView(for: selectedView)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .navigationTitle(LocalizedStringKey(selectedView.rawValue))
@@ -137,6 +144,10 @@ struct ContentView: View {
                 Text("Select a view")
                     .foregroundColor(.secondary)
             }
+        }
+        .onChange(of: selectedView) { _, page in
+            if page != .models { searchModelName = nil }
+            if page != .powerMode { searchModeID = nil }
         }
         .navigationSplitViewStyle(.balanced)
         .frame(width: 1000)
@@ -149,6 +160,9 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .navigateToDestination)) { notification in
             if let destination = notification.userInfo?["destination"] as? String {
+                searchQuery = ""
+                searchModelName = nil
+                searchModeID = nil
                 logger.notice("navigateToDestination received: \(destination, privacy: .public)")
                 switch destination {
                 case "Settings":
@@ -176,13 +190,55 @@ struct ContentView: View {
         }
     }
     
+    private var searchResultsView: some View {
+        let results = AppSearchIndex.results(
+            for: searchQuery,
+            pages: visibleViewTypes,
+            models: transcriptionModelManager.allAvailableModels.filter { transcriptionModelManager.isAvailableOnCurrentOS($0) },
+            modes: powerModeUIFlag ? powerModeManager.configurations : []
+        )
+        return List {
+            if results.isEmpty {
+                Text("No Search Results")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(results) { result in
+                Button {
+                    searchModelName = nil
+                    searchModeID = nil
+                    switch result.destination {
+                    case .page(let page): selectedView = page
+                    case .model(let name):
+                        selectedView = .models
+                        searchModelName = name
+                    case .mode(let id):
+                        selectedView = .powerMode
+                        searchModeID = id
+                    }
+                    searchQuery = ""
+                } label: {
+                    HStack {
+                        Image(systemName: result.page.icon).frame(width: 24)
+                        Text(verbatim: result.title)
+                        Spacer()
+                        Text(LocalizedStringKey(result.page.rawValue)).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .navigationTitle("Search")
+    }
+
     @ViewBuilder
     private func detailView(for viewType: ViewType) -> some View {
         switch viewType {
         case .metrics:
             MetricsView()
         case .models:
-            ModelManagementView()
+            ModelManagementView(searchModelName: searchModelName)
         case .enhancement:
             EnhancementSettingsView()
         case .transcribeAudio:
@@ -198,7 +254,7 @@ struct ContentView: View {
         case .layoutSwitcher:
             LayoutSwitcherView()
         case .powerMode:
-            PowerModeView()
+            PowerModeView(searchModeID: searchModeID)
         case .settings:
             SettingsView()
         case .license:

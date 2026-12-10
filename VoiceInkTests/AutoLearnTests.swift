@@ -72,6 +72,141 @@ struct AutoLearnTests {
         #expect(revision == nil)
     }
 
+    @Test func onlySubmitKeysEndObservation() {
+        #expect(AutoLearnObservedEvent.isSubmitKey(36, flags: [], isRepeat: false))
+        #expect(AutoLearnObservedEvent.isSubmitKey(76, flags: .maskCommand, isRepeat: false))
+        #expect(!AutoLearnObservedEvent.isSubmitKey(36, flags: .maskShift, isRepeat: false))
+        #expect(!AutoLearnObservedEvent.isSubmitKey(36, flags: [], isRepeat: true))
+        #expect(!AutoLearnObservedEvent.isSubmitKey(0, flags: [], isRepeat: false))
+    }
+
+    // MARK: - Live field tracking
+
+    private func tracker(_ text: String = "Позвони Маше завтра") -> AutoLearnFieldTracker {
+        AutoLearnFieldTracker(
+            baselineFieldText: text,
+            pastedRange: NSRange(location: 0, length: text.utf16.count),
+            originalPastedText: text
+        )
+    }
+
+    @Test func valueChangeSnapshotSurvivesClearingBeforeFocusLoss() {
+        var capture = tracker()
+        let ended1 = capture.record("Позвони Мише завтра", at: 1)
+        #expect(!ended1)
+        let ended2 = capture.record("", at: 2)
+        #expect(ended2)
+        #expect(capture.snapshot(currentText: "Следующее сообщение", at: 3)?.finalFieldText
+            == "Позвони Мише завтра")
+    }
+
+    @Test func clearingUneditedTextDoesNotLearnTheNextMessage() {
+        var capture = tracker()
+        let ended3 = capture.record("", at: 1)
+        #expect(ended3)
+        #expect(capture.snapshot(currentText: "Совсем новый текст", at: 2) == nil)
+    }
+
+    @Test func duplicateValueNotificationDoesNotResetSettleTime() {
+        var capture = tracker()
+        _ = capture.record("Позвони Мише завтра", at: 1)
+        _ = capture.record("Позвони Мише завтра", at: 1.99)
+        _ = capture.record("", at: 2)
+        #expect(capture.snapshot(currentText: nil, at: 2)?.finalFieldText == "Позвони Мише завтра")
+    }
+
+    @Test func enterFinishesSessionBeforeNewMessageArrives() {
+        var capture = tracker()
+        _ = capture.record("Позвони Мише завтра", at: 1)
+        let ended4 = capture.record("Позвони Мише завтра", at: 2, committing: true)
+        #expect(ended4)
+        _ = capture.record("Следующее сообщение", at: 3)
+        #expect(capture.snapshot(currentText: "Следующее сообщение", at: 4)?.finalFieldText
+            == "Позвони Мише завтра")
+    }
+
+    @Test func wholeMessageReplacementKeepsOnlyPreviousIntactCorrection() {
+        var capture = tracker()
+        _ = capture.record("Позвони Мише завтра", at: 1)
+        let ended5 = capture.record("Совсем другой текст", at: 2, committing: true)
+        #expect(ended5)
+        #expect(capture.snapshot(currentText: nil, at: 3)?.finalFieldText == "Позвони Мише завтра")
+        #expect(CorrectionDiffEngine.candidates(from: AutoLearnRevision(
+            original: "Позвони Маше завтра", corrected: "Совсем другой текст"
+        )).isEmpty)
+    }
+
+    @Test func unsettledCorrectionIsRejectedAtEverySessionEnd() {
+        for ending in ["Позвони Мише завтра", "", "Другой текст"] {
+            var capture = tracker()
+            _ = capture.record("Позвони Мише завтра", at: 1)
+            _ = capture.record(ending, at: 1.1, committing: true)
+            #expect(capture.snapshot(currentText: ending, at: 2) == nil)
+        }
+        var focusCapture = tracker()
+        _ = focusCapture.record("Позвони Мише завтра", at: 1)
+        #expect(focusCapture.snapshot(currentText: "Позвони Мише завтра", at: 1.1) == nil)
+    }
+
+    @Test func unseenFinalEditIsNotAssumedToBeSettled() {
+        var capture = tracker()
+        #expect(capture.snapshot(currentText: "Позвони Мише завтра", at: 10) == nil)
+    }
+
+    @Test func anchorLossPreservesLastIntactSnapshot() {
+        let baseline = "Заголовок. Позвони Маше завтра. Конец"
+        var capture = AutoLearnFieldTracker(
+            baselineFieldText: baseline,
+            pastedRange: (baseline as NSString).range(of: "Позвони Маше завтра."),
+            originalPastedText: "Позвони Маше завтра."
+        )
+        _ = capture.record("Заголовок. Позвони Мише завтра. Конец", at: 1)
+        let ended6 = capture.record("Новый заголовок и текст", at: 2)
+        #expect(ended6)
+        #expect(capture.snapshot(currentText: nil, at: 3)?.finalFieldText
+            == "Заголовок. Позвони Мише завтра. Конец")
+    }
+
+    @Test func shortAndSingleWordCyrillicCorrectionsAreLearnable() {
+        for (original, corrected) in [("Маша", "Миша"), ("кот", "код"), ("Привет Маша", "Привет Миша")] {
+            #expect(CorrectionDiffEngine.keepsMostWords(original: original, corrected: corrected))
+            #expect(!CorrectionDiffEngine.candidates(from: AutoLearnRevision(
+                original: original, corrected: corrected
+            )).isEmpty)
+            var capture = tracker(original)
+            let ended7 = capture.record(corrected, at: 1)
+            #expect(!ended7)
+            let ended8 = capture.record("", at: 2)
+            #expect(ended8)
+            #expect(capture.snapshot(currentText: nil, at: 3)?.finalFieldText == corrected)
+        }
+        #expect(!CorrectionDiffEngine.keepsMostWords(original: "Маша", corrected: "другой"))
+    }
+
+    @Test func retypingOneWordKeepsObservingIntermediateKeystrokes() {
+        var capture = tracker("Маша")
+        let intermediateEnded = capture.record("М", at: 1)
+        #expect(!intermediateEnded)
+        _ = capture.record("Ми", at: 1.1)
+        _ = capture.record("Миш", at: 1.2)
+        _ = capture.record("Миша", at: 1.3)
+        _ = capture.record("", at: 2)
+        #expect(capture.snapshot(currentText: nil, at: 3)?.finalFieldText == "Миша")
+    }
+
+    @Test func sampledFieldSupportsEditorsWithoutValueNotifications() {
+        var capture = tracker()
+        _ = capture.record("Позвони Мише завтра", at: 1)
+        _ = capture.record("Позвони Мише завтра", at: 1.25)
+        #expect(capture.snapshot(currentText: "Позвони Мише завтра", at: 2)?.finalFieldText == "Позвони Мише завтра")
+    }
+
+    @Test func mixedScriptsStillRejectWholesaleSpacedWordReplacement() {
+        #expect(!CorrectionDiffEngine.keepsMostWords(
+            original: "Позвони Маше завтра 東京", corrected: "Напиши Петру сегодня 東京"
+        ))
+    }
+
     // MARK: - AutoLearnAIReviewer response validation
 
     private let candidate = AutoLearnReviewCandidate(

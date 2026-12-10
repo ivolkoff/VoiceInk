@@ -4,13 +4,19 @@ import Carbon
 import os
 
 class CursorPaster {
-    private typealias ClipboardItemSnapshot = [(NSPasteboard.PasteboardType, Data)]
-    private typealias ClipboardSnapshot = [ClipboardItemSnapshot]
+    typealias ClipboardItemSnapshot = [(NSPasteboard.PasteboardType, Data)]
+    typealias ClipboardSnapshot = [ClipboardItemSnapshot]
     private static let logger = Logger(subsystem: "com.prakashjoshipax.voiceink", category: "CursorPaster")
 
     enum PasteResult: Equatable {
         case commandPosted
         case commandNotPosted
+        case commandNotReceived
+        case commandPartiallyPosted
+
+        init(readVerdict: PasteReadWatcher.Verdict) {
+            self = readVerdict == .read ? .commandPosted : .commandNotReceived
+        }
 
         var didPostPasteCommand: Bool {
             self == .commandPosted
@@ -25,29 +31,8 @@ class CursorPaster {
     private static let prePasteDelay: TimeInterval = 0.10
     private static let pasteShortcutEventDelay: TimeInterval = 0.01
     private static let minimumClipboardRestoreDelay: TimeInterval = 0.25
-    // Upper bound on holding the restore for an unread paste (Cmd+V that landed nowhere, hung app).
-    private static let maximumUnreadRestoreWait: TimeInterval = 5.0
-
-    // Supplies a promised paste string and records that someone read it. Called on the main thread.
-    final class PasteReadTracker: NSObject, NSPasteboardItemDataProvider {
-        let text: String
-        private(set) var didRead = false
-
-        init(text: String) {
-            self.text = text
-        }
-
-        func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem, provideDataForType type: NSPasteboard.PasteboardType) {
-            item.setString(text, forType: type)
-            didRead = true
-        }
-    }
-
-    // The real user clipboard captured by the paste session currently in flight. Paste sessions
-    // overlap (each suspends at `await wait`), so a second session must inherit this instead of
-    // snapshotting the first session's transient transcription text as "the user's clipboard".
-    // MainActor-isolated: all reads/writes happen on the main actor.
-    private static var inFlightUserClipboard: ClipboardSnapshot?
+    private static let lateReadWindow: TimeInterval = 3.0
+    typealias PasteReadTracker = PasteReadWatcher
 
     // Delay between consecutive chunk pastes so the target app processes each
     // paste before the clipboard is replaced with the next chunk.
@@ -62,133 +47,141 @@ class CursorPaster {
         }
     }
 
-    // Sessions are serialized end-to-end: two of them posting Cmd+V concurrently
-    // (dictation landing while "paste last transcription" fires, QuickHistory re-paste)
-    // interleave their chunks into the target field. The clipboard-restore timer is
-    // fire-and-forget and stays outside the queue; its ownership guard sorts overlaps.
+    // Serialize the entire clipboard lifetime so queued pastes snapshot the user's restored data.
     @MainActor
-    private static var queuedPasteSession: Task<PasteOutcome, Never>?
+    private static var queuedPasteSession: Task<Void, Never>?
+    @MainActor
+    private static var pendingPasteCount = 0
 
     @MainActor
     @discardableResult
-    static func startPasteAtCursor(_ text: String) -> Task<PasteOutcome, Never> {
+    static func startPasteAtCursor(_ text: String, replacing expectedSelection: String? = nil) -> Task<PasteOutcome, Never> {
+        let targetProcessID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        pendingPasteCount += 1
         let previous = queuedPasteSession
-        let task = Task { @MainActor in
-            if let previous {
-                _ = await previous.value
-            }
-            return await performPasteSession(text)
+        let session = Task { @MainActor in
+            await previous?.value
+            return await performPasteSession(text, targetProcessID: targetProcessID, expectedSelection: expectedSelection)
         }
-        queuedPasteSession = task
-        return task
+        queuedPasteSession = Task { @MainActor in
+            let completed = await session.value
+            await completed.restoreTask?.value
+            pendingPasteCount -= 1
+        }
+        return Task { @MainActor in await session.value.outcome }
     }
 
     @MainActor
-    static func pasteAtCursorAndWaitUntilPosted(_ text: String) async -> PasteResult {
-        await startPasteAtCursor(text).value.result
+    static func pasteAtCursorAndWaitUntilPosted(_ text: String, replacing expectedSelection: String? = nil) async -> PasteResult {
+        await startPasteAtCursor(text, replacing: expectedSelection).value.result
     }
 
     @MainActor
-    private static func performPasteSession(_ text: String) async -> PasteOutcome {
-        // Synthetic keystrokes are not delivered while secure input is active (a password
-        // field holds focus): the paste would silently no-op while reporting success.
-        if IsSecureEventInputEnabled() {
-            logger.error("Paste skipped: secure keyboard input is active (password field?)")
+    private static func performPasteSession(
+        _ text: String, targetProcessID: pid_t?, expectedSelection: String?
+    ) async -> (outcome: PasteOutcome, restoreTask: Task<Void, Never>?) {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return (PasteOutcome(result: .commandNotPosted, autoLearnGeneration: nil), nil)
+        }
+        guard let targetProcessID,
+              targetProcessID == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              expectedSelection == nil || FocusedTextAccessibility.selectedText() == expectedSelection else {
             NotificationManager.shared.showNotification(
-                title: String(localized: "Couldn't paste: the focused field is secure"),
-                type: .error
+                title: String(localized: "Paste destination changed — paste cancelled"), type: .warning
             )
-            return PasteOutcome(result: .commandNotPosted, autoLearnGeneration: nil)
+            return (PasteOutcome(result: .commandNotPosted, autoLearnGeneration: nil), nil)
+        }
+        if IsSecureEventInputEnabled() {
+            NotificationManager.shared.showNotification(
+                title: String(localized: "Couldn't paste: the focused field is secure"), type: .error
+            )
+            return (PasteOutcome(result: .commandNotPosted, autoLearnGeneration: nil), nil)
+        }
+        // Check before changing the clipboard: a denied paste must leave the user's data alone.
+        guard AXIsProcessTrusted() else {
+            NotificationManager.shared.showNotification(
+                title: String(localized: "Accessibility permission is required to paste text"), type: .error
+            )
+            return (PasteOutcome(result: .commandNotPosted, autoLearnGeneration: nil), nil)
         }
 
         let pasteboard = NSPasteboard.general
-        let shouldRestoreClipboard = UserDefaults.standard.bool(forKey: "restoreClipboardAfterPaste")
-        let savedContents: ClipboardSnapshot
-        if shouldRestoreClipboard {
-            if pasteboard.string(forType: ClipboardManager.pasteSessionType) != nil,
-               let pending = inFlightUserClipboard {
-                // A previous VoiceInk paste session is still in flight; its transient text is on the
-                // clipboard. Inherit the real user snapshot it captured — snapshotting now would grab
-                // the transcription text and later "restore" that as the user's clipboard, losing it.
-                savedContents = pending
-            } else {
-                savedContents = snapshotClipboard(from: pasteboard)
-            }
-            inFlightUserClipboard = savedContents
-        } else {
-            savedContents = []
-        }
+        let shouldRestore = UserDefaults.standard.bool(forKey: "restoreClipboardAfterPaste")
+        let savedContents = shouldRestore ? snapshotClipboard(from: pasteboard) : []
         let sessionID = UUID().uuidString
-
-        // Captured before pasting: focus may move while the chunks are posted.
-        let autoLearnProcessID = AutoLearnSettings.isEnabled
-            ? NSWorkspace.shared.frontmostApplication?.processIdentifier
-            : nil
+        let application = NSWorkspace.shared.frontmostApplication
         let chunks = chunksForPaste(text)
-        var allChunksPosted = true
-        var lastPreparedChunk: String?
-        var lastReadTracker: PasteReadTracker?
-        var clipboardPreparationFailed = false
+        var result: PasteResult = .commandPosted
+        var lastWatcher: PasteReadWatcher?
+        var canCompleteLate = false
 
         for (index, chunk) in chunks.enumerated() {
-            let prepared: Bool
-            if shouldRestoreClipboard {
-                let tracker = PasteReadTracker(text: chunk)
-                prepared = ClipboardManager.setPromisedClipboard(provider: tracker, sessionID: sessionID, on: pasteboard)
-                lastReadTracker = tracker
-            } else {
-                prepared = ClipboardManager.setClipboard(chunk)
+            if let previous = lastWatcher,
+               !ownsClipboard(pasteboard, changeCount: previous.writtenChangeCount, sessionID: sessionID) {
+                NotificationManager.shared.showNotification(
+                    title: String(localized: "Clipboard changed — paste cancelled"), type: .warning
+                )
+                return (PasteOutcome(result: .commandPartiallyPosted, autoLearnGeneration: nil), nil)
             }
-            guard prepared else {
-                logger.error("Failed to prepare clipboard for paste")
-                allChunksPosted = false
-                clipboardPreparationFailed = true
-                break
+            let watcher = PasteReadWatcher(text: chunk)
+            guard watcher.write(to: pasteboard, transient: shouldRestore, sessionID: sessionID) else {
+                // No await since the failed write: nobody can have started another queued paste.
+                if shouldRestore { writeClipboardSnapshot(savedContents, on: pasteboard) }
+                NotificationManager.shared.showNotification(
+                    title: String(localized: "Couldn't copy text"), type: .error
+                )
+                return (PasteOutcome(result: index == 0 ? .commandNotPosted : .commandPartiallyPosted, autoLearnGeneration: nil), nil)
             }
-            lastPreparedChunk = chunk
-
+            lastWatcher = watcher
             await wait(prePasteDelay)
-            if await postPasteCommand() == .commandNotPosted {
-                // Stop rather than paste the remaining chunks: continuing after a
-                // failed paste command would drop this chunk and paste later ones
-                // out of order, garbling the result.
-                allChunksPosted = false
+            guard ownsClipboard(pasteboard, changeCount: watcher.writtenChangeCount, sessionID: sessionID) else {
+                NotificationManager.shared.showNotification(
+                    title: String(localized: "Clipboard changed — paste cancelled"), type: .warning
+                )
+                return (PasteOutcome(result: index == 0 ? .commandNotPosted : .commandPartiallyPosted, autoLearnGeneration: nil), nil)
+            }
+            guard targetProcessID == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                  index != 0 || expectedSelection == nil || FocusedTextAccessibility.selectedText() == expectedSelection else {
+                result = index == 0 ? .commandNotPosted : .commandPartiallyPosted
                 break
             }
-
-            // Pause before replacing the clipboard with the next chunk so the
-            // target app has time to consume this one.
-            if index < chunks.count - 1 {
-                await wait(interChunkPasteDelay)
+            watcher.commandWillPost()
+            result = await postPasteCommand()
+            if result.didPostPasteCommand {
+                let verdict = await watcher.waitForVerdict(processID: application?.processIdentifier)
+                result = PasteResult(readVerdict: verdict)
+                // A cached read before Cmd+V cannot confirm delivery; never Auto Send or restore on it.
+                canCompleteLate = chunks.count == 1 && verdict != .unknown && result == .commandNotReceived
             }
+            if !result.didPostPasteCommand {
+                if index > 0 { result = .commandPartiallyPosted }
+                break
+            }
+            if index < chunks.count - 1 { await wait(interChunkPasteDelay) }
         }
 
-        // Always schedule the restore, even if a chunk failed partway through,
-        // so a partial paste does not leave the user's clipboard clobbered.
-        if shouldRestoreClipboard {
-            scheduleClipboardRestore(
-                savedContents,
-                expectedText: lastPreparedChunk ?? text,
-                sessionID: sessionID,
-                readTracker: lastReadTracker,
-                on: pasteboard,
-                force: clipboardPreparationFailed
-            )
-        }
-
-        // Once for the full text: the field is compared against everything pasted, not the last chunk.
-        let autoLearnGeneration = AutoLearnSettings.isEnabled
+        let generation = AutoLearnSettings.isEnabled
             ? await AutoLearnService.shared.pasteDidFinish(
-                text: text,
-                processID: autoLearnProcessID,
-                commandPosted: allChunksPosted
+                text: text, processID: application?.processIdentifier, commandPosted: result.didPostPasteCommand
+            ) : nil
+        guard let watcher = lastWatcher else {
+            return (PasteOutcome(result: .commandNotPosted, autoLearnGeneration: nil), nil)
+        }
+        let restoreTask: Task<Void, Never>?
+        if !result.didPostPasteCommand {
+            restoreTask = keepFailedPaste(
+                text, watcher: watcher, savedContents: savedContents, shouldRestore: shouldRestore,
+                sessionID: sessionID, canCompleteLate: canCompleteLate, on: pasteboard
             )
-            : nil
-
-        return PasteOutcome(
-            result: allChunksPosted ? .commandPosted : .commandNotPosted,
-            autoLearnGeneration: autoLearnGeneration
-        )
+        } else if shouldRestore {
+            restoreTask = scheduleClipboardRestore(
+                savedContents, expectedChangeCount: watcher.writtenChangeCount, sessionID: sessionID, on: pasteboard
+            )
+        } else {
+            _ = preserveFailedPaste(text, expectedChangeCount: watcher.writtenChangeCount, sessionID: sessionID, on: pasteboard)
+            restoreTask = nil
+        }
+        return (PasteOutcome(result: result, autoLearnGeneration: generation), restoreTask)
     }
 
     // MARK: - Chunking
@@ -253,54 +246,100 @@ class CursorPaster {
         }
     }
 
+    @MainActor
     private static func scheduleClipboardRestore(
         _ savedContents: ClipboardSnapshot,
-        expectedText: String,
+        expectedChangeCount: Int?,
         sessionID: String,
-        readTracker: PasteReadTracker?,
-        on pasteboard: NSPasteboard,
-        force: Bool = false
-    ) {
-        let delay = max(
-            UserDefaults.standard.double(forKey: "clipboardRestoreDelay"),
-            minimumClipboardRestoreDelay
-        )
-
-        Task { @MainActor in
-            await wait(delay)
-            // A slow app may still hold the Cmd+V in its queue: restoring before it reads would
-            // paste the user's old clipboard (possibly a password) instead of the transcription.
-            if !force, let readTracker {
-                var waited: TimeInterval = 0
-                while !readTracker.didRead && waited < maximumUnreadRestoreWait {
-                    await wait(0.05)
-                    waited += 0.05
-                }
+        on pasteboard: NSPasteboard
+    ) -> Task<Void, Never> {
+        let configuredDelay = UserDefaults.standard.double(forKey: "clipboardRestoreDelay")
+        let delay = configuredDelay.isFinite ? min(max(configuredDelay, minimumClipboardRestoreDelay), 5) : minimumClipboardRestoreDelay
+        return Task { @MainActor in
+            let started = ProcessInfo.processInfo.systemUptime
+            while ProcessInfo.processInfo.systemUptime - started < delay {
+                // A waiting paste needs the original clipboard, not the previous transient text.
+                if pendingPasteCount > 1,
+                   ProcessInfo.processInfo.systemUptime - started >= minimumClipboardRestoreDelay { break }
+                await wait(0.05)
             }
-            // `force` covers a failed setClipboard: the preparation already cleared the
-            // session marker, so the ownership guard would decline and the user's
-            // pre-paste clipboard would be lost forever.
-            guard force || pasteboardStillOwnedByPasteSession(pasteboard, expectedText: expectedText, sessionID: sessionID) else {
-                // A later paste session owns the clipboard now; it will restore and clear.
-                return
-            }
-            pasteboard.clearContents()
-            if !savedContents.isEmpty {
-                pasteboard.writeObjects(pasteboardItems(from: savedContents))
-            }
-            // This session was the last in flight — release the shared snapshot so the next
-            // unrelated paste captures a fresh one.
-            inFlightUserClipboard = nil
+            _ = restoreClipboard(savedContents, expectedChangeCount: expectedChangeCount, sessionID: sessionID, on: pasteboard)
         }
     }
 
-    private static func pasteboardStillOwnedByPasteSession(
-        _ pasteboard: NSPasteboard,
-        expectedText: String,
-        sessionID: String
+    @MainActor
+    private static func keepFailedPaste(
+        _ text: String,
+        watcher: PasteReadWatcher,
+        savedContents: ClipboardSnapshot,
+        shouldRestore: Bool,
+        sessionID: String,
+        canCompleteLate: Bool,
+        on pasteboard: NSPasteboard
+    ) -> Task<Void, Never> {
+        guard ownsClipboard(pasteboard, changeCount: watcher.writtenChangeCount, sessionID: sessionID) else {
+            return Task {}
+        }
+        if !canCompleteLate {
+            let kept = preserveFailedPaste(text, expectedChangeCount: watcher.writtenChangeCount, sessionID: sessionID, on: pasteboard)
+            NotificationManager.shared.showNotification(
+                title: kept ? String(localized: "Couldn't confirm paste — full text kept on clipboard")
+                    : String(localized: "Couldn't copy text"), type: .warning, duration: 6
+            )
+            return Task {}
+        }
+        let noticeID = NotificationManager.shared.showNotification(
+            title: String(localized: "Couldn't confirm paste — full text kept on clipboard"), type: .warning, duration: 6
+        )
+        return Task { @MainActor in
+            if canCompleteLate {
+                let deadline = ProcessInfo.processInfo.systemUptime + lateReadWindow
+                while ProcessInfo.processInfo.systemUptime < deadline {
+                    guard ownsClipboard(pasteboard, changeCount: watcher.writtenChangeCount, sessionID: sessionID) else { return }
+                    if watcher.wasReadAfterCommand {
+                        NotificationManager.shared.dismissNotification(id: noticeID)
+                        if shouldRestore {
+                            await scheduleClipboardRestore(
+                                savedContents, expectedChangeCount: watcher.writtenChangeCount,
+                                sessionID: sessionID, on: pasteboard
+                            ).value
+                        } else {
+                            _ = preserveFailedPaste(text, expectedChangeCount: watcher.writtenChangeCount, sessionID: sessionID, on: pasteboard)
+                        }
+                        return
+                    }
+                    await wait(0.05)
+                }
+            }
+            _ = preserveFailedPaste(text, expectedChangeCount: watcher.writtenChangeCount, sessionID: sessionID, on: pasteboard)
+        }
+    }
+
+    // Never read .string for ownership: doing so would answer our own promised paste.
+    static func ownsClipboard(_ pasteboard: NSPasteboard, changeCount: Int?, sessionID: String) -> Bool {
+        pasteboard.changeCount == changeCount && pasteboard.string(forType: ClipboardManager.pasteSessionType) == sessionID
+    }
+
+    @discardableResult
+    static func restoreClipboard(
+        _ savedContents: ClipboardSnapshot, expectedChangeCount: Int?, sessionID: String, on pasteboard: NSPasteboard
     ) -> Bool {
-        pasteboard.string(forType: .string) == expectedText &&
-            pasteboard.string(forType: ClipboardManager.pasteSessionType) == sessionID
+        guard ownsClipboard(pasteboard, changeCount: expectedChangeCount, sessionID: sessionID) else { return false }
+        return writeClipboardSnapshot(savedContents, on: pasteboard)
+    }
+
+    @discardableResult
+    static func preserveFailedPaste(
+        _ text: String, expectedChangeCount: Int?, sessionID: String, on pasteboard: NSPasteboard
+    ) -> Bool {
+        guard ownsClipboard(pasteboard, changeCount: expectedChangeCount, sessionID: sessionID) else { return false }
+        return ClipboardManager.setClipboard(text, on: pasteboard)
+    }
+
+    @discardableResult
+    private static func writeClipboardSnapshot(_ savedContents: ClipboardSnapshot, on pasteboard: NSPasteboard) -> Bool {
+        pasteboard.clearContents()
+        return savedContents.isEmpty || pasteboard.writeObjects(pasteboardItems(from: savedContents))
     }
 
     private static func pasteboardItems(from snapshot: ClipboardSnapshot) -> [NSPasteboardItem] {

@@ -19,6 +19,9 @@ actor AutoLearnService {
     private var activeGeneration: UInt64?
     private var deadlineTask: Task<Void, Never>?
     private var focusFinalizationTask: Task<Void, Never>?
+    private var fieldSamplingTask: Task<Void, Never>?
+    private var fieldCheckTask: Task<Void, Never>?
+    private var fieldCheckRequested = false
     private var reviewTask: Task<Void, Never>?
     private var reviewGeneration: UInt64 = 0
     private var claimedCandidateIDs = Set<UUID>()
@@ -225,6 +228,11 @@ actor AutoLearnService {
         deadlineTask = nil
         focusFinalizationTask?.cancel()
         focusFinalizationTask = nil
+        fieldSamplingTask?.cancel()
+        fieldSamplingTask = nil
+        fieldCheckTask?.cancel()
+        fieldCheckTask = nil
+        fieldCheckRequested = false
         focusObserver.stop()
         activeToken = nil
         activeGeneration = nil
@@ -267,6 +275,35 @@ actor AutoLearnService {
         }
     }
 
+    func fieldValueMayHaveChanged(token: AutoLearnPasteToken) {
+        guard AutoLearnSettings.isEnabled, activeToken == token else { return }
+        fieldCheckRequested = true
+        guard fieldCheckTask == nil else { return }
+        fieldCheckTask = Task { [weak self] in
+            await self?.drainFieldChecks(token: token)
+        }
+    }
+
+    private func drainFieldChecks(token: AutoLearnPasteToken) async {
+        while fieldCheckRequested, !Task.isCancelled, activeToken == token, AutoLearnSettings.isEnabled {
+            fieldCheckRequested = false
+            if await accessibilityRuntime.recordFieldChange(token: token) {
+                guard !Task.isCancelled, activeToken == token else { break }
+                fieldCheckTask = nil
+                await completeSession(token: token, persist: true)
+                return
+            }
+        }
+        if activeToken == token { fieldCheckTask = nil }
+    }
+
+    func commitKeyPressed(token: AutoLearnPasteToken) async {
+        guard AutoLearnSettings.isEnabled, activeToken == token else { return }
+        guard await accessibilityRuntime.targetIsFocused(token: token), activeToken == token else { return }
+        _ = await accessibilityRuntime.recordFieldChange(token: token, committing: true)
+        await completeSession(token: token, persist: true)
+    }
+
     private func beginObservation(
         text: String,
         processID: pid_t,
@@ -284,7 +321,9 @@ actor AutoLearnService {
             )
         else { return }
 
-        guard lifecycleGeneration == generation,
+        let targetElement = await accessibilityRuntime.observedElement(token: token)
+        guard let targetElement,
+            lifecycleGeneration == generation,
             !Task.isCancelled,
             AutoLearnSettings.isEnabled
         else {
@@ -294,9 +333,20 @@ actor AutoLearnService {
 
         activeToken = token
         activeGeneration = generation
-        focusObserver.start(processID: processID, token: token) { token in
+        focusObserver.start(processID: processID, targetElement: targetElement, token: token) { token, event in
             Task {
-                await AutoLearnService.shared.focusMayHaveChanged(token: token)
+                switch event {
+                case .focus: await AutoLearnService.shared.focusMayHaveChanged(token: token)
+                case .value: await AutoLearnService.shared.fieldValueMayHaveChanged(token: token)
+                case .commit: await AutoLearnService.shared.commitKeyPressed(token: token)
+                }
+            }
+        }
+        // Some editors support focus notifications but never emit AXValueChanged.
+        fieldSamplingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                await self?.fieldValueMayHaveChanged(token: token)
             }
         }
         scheduleDeadline(
@@ -312,6 +362,11 @@ actor AutoLearnService {
         deadlineTask = nil
         focusFinalizationTask?.cancel()
         focusFinalizationTask = nil
+        fieldSamplingTask?.cancel()
+        fieldSamplingTask = nil
+        fieldCheckTask?.cancel()
+        fieldCheckTask = nil
+        fieldCheckRequested = false
         focusObserver.stop()
         activeToken = nil
         activeGeneration = nil
@@ -330,6 +385,11 @@ actor AutoLearnService {
         deadlineTask = nil
         focusFinalizationTask?.cancel()
         focusFinalizationTask = nil
+        fieldSamplingTask?.cancel()
+        fieldSamplingTask = nil
+        fieldCheckTask?.cancel()
+        fieldCheckTask = nil
+        fieldCheckRequested = false
         focusObserver.stop()
 
         if persist {

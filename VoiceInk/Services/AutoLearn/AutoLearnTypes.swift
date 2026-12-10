@@ -175,6 +175,7 @@ enum AutoLearnLimits {
     static let reviewContextSegmentsPerSide = 3
     static let maximumUnspacedCandidateCharacters = 32
     static let maximumReviewBatchCandidates = 100
+    static let minimumSettledEditSeconds: TimeInterval = 0.25
 }
 
 enum AutoLearnProviderPolicy {

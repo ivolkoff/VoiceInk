@@ -7,9 +7,7 @@ final class AutoLearnAXRuntime: @unchecked Sendable {
         let token: AutoLearnPasteToken
         let appElement: AXUIElement
         let targetElement: AXUIElement
-        let baselineFieldText: String
-        let pastedRange: NSRange
-        let pastedText: String
+        var fieldTracker: AutoLearnFieldTracker
     }
 
     private let queue = DispatchQueue(label: "com.prakashjoshipax.voiceink.auto-learn.accessibility")
@@ -70,30 +68,42 @@ final class AutoLearnAXRuntime: @unchecked Sendable {
                 token: token,
                 appElement: reading.appElement,
                 targetElement: reading.targetElement,
-                baselineFieldText: fieldText,
-                pastedRange: pastedRange,
-                pastedText: observedPastedText
+                fieldTracker: AutoLearnFieldTracker(
+                    baselineFieldText: fieldText,
+                    pastedRange: pastedRange,
+                    originalPastedText: observedPastedText
+                )
             )
             return token
         }
     }
 
-    func finishSnapshot(token: AutoLearnPasteToken) async -> AutoLearnFieldSnapshot? {
+    func observedElement(token: AutoLearnPasteToken) async -> AXUIElement? {
         await perform { [self] in
             guard let active = session, active.token == token else { return nil }
+            return active.targetElement
+        }
+    }
+
+    func recordFieldChange(token: AutoLearnPasteToken, committing: Bool = false) async -> Bool {
+        await perform { [self] in
+            guard let active = session, active.token == token else { return false }
+            let text = textReader.textValue(from: active.targetElement)?.text
+            return session?.fieldTracker.record(
+                text, at: ProcessInfo.processInfo.systemUptime, committing: committing
+            ) ?? false
+        }
+    }
+
+    func finishSnapshot(token: AutoLearnPasteToken) async -> AutoLearnFieldSnapshot? {
+        await perform { [self] in
+            guard var active = session, active.token == token else { return nil }
             session = nil
 
             defer { textReader.restoreWebAccessibility(processID: AXProcessID(active.appElement), appElement: active.appElement) }
-            guard let finalTextValue = textReader.textValue(from: active.targetElement) else { return nil }
-            let finalFieldText = finalTextValue.text
-            guard finalFieldText.utf16.count <= AutoLearnLimits.maximumFieldUTF16Length else { return nil }
-            guard !textIsExactlyEqual(finalFieldText, active.baselineFieldText) else { return nil }
-
-            return AutoLearnFieldSnapshot(
-                baselineFieldText: active.baselineFieldText,
-                finalFieldText: finalFieldText,
-                pastedRange: active.pastedRange,
-                originalPastedText: active.pastedText
+            let currentText = textReader.textValue(from: active.targetElement)?.text
+            return active.fieldTracker.snapshot(
+                currentText: currentText, at: ProcessInfo.processInfo.systemUptime
             )
         }
     }
@@ -354,5 +364,63 @@ final class AutoLearnAXRuntime: @unchecked Sendable {
                 continuation.resume(returning: operation())
             }
         }
+    }
+}
+
+/// Keeps only edits of the pasted region, before the editor clears or replaces it.
+struct AutoLearnFieldTracker {
+    let baselineFieldText: String
+    let pastedRange: NSRange
+    let originalPastedText: String
+    private var latestIntactFieldText: String?
+    private var latestChangeUptime: TimeInterval = 0
+    private var endUptime: TimeInterval?
+
+    init(baselineFieldText: String, pastedRange: NSRange, originalPastedText: String) {
+        self.baselineFieldText = baselineFieldText
+        self.pastedRange = pastedRange
+        self.originalPastedText = originalPastedText
+    }
+
+    /// Returns true when the field was submitted, cleared, or replaced.
+    mutating func record(_ text: String?, at now: TimeInterval, committing: Bool = false) -> Bool {
+        guard endUptime == nil else { return false }
+        if committing { endUptime = now }
+        guard let text, text.utf16.count <= AutoLearnLimits.maximumFieldUTF16Length else {
+            return committing
+        }
+        guard let current = region(in: text) else {
+            endUptime = now
+            return true
+        }
+        // Selecting a word and retyping emits partial words; keep observing, but never save those as corrections.
+        guard CorrectionDiffEngine.keepsMostWords(original: originalPastedText, corrected: current) else {
+            return committing
+        }
+        if !(latestIntactFieldText ?? baselineFieldText).utf16.elementsEqual(text.utf16) {
+            latestIntactFieldText = text
+            latestChangeUptime = now
+        }
+        return committing
+    }
+
+    mutating func snapshot(currentText: String?, at now: TimeInterval) -> AutoLearnFieldSnapshot? {
+        if endUptime == nil { _ = record(currentText, at: now) }
+        guard (endUptime ?? now) - latestChangeUptime >= AutoLearnLimits.minimumSettledEditSeconds,
+            let finalFieldText = latestIntactFieldText,
+            !baselineFieldText.utf16.elementsEqual(finalFieldText.utf16)
+        else { return nil }
+        return AutoLearnFieldSnapshot(
+            baselineFieldText: baselineFieldText,
+            finalFieldText: finalFieldText,
+            pastedRange: pastedRange,
+            originalPastedText: originalPastedText
+        )
+    }
+
+    private func region(in text: String) -> String? {
+        FinalSnapshotDiffEngine.dictatedRegion(
+            in: text, baselineFieldText: baselineFieldText, pastedRange: pastedRange
+        )
     }
 }

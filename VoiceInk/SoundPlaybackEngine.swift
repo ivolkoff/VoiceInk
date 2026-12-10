@@ -41,16 +41,16 @@ final class SoundPlaybackEngine: @unchecked Sendable {
         }
     }
 
-    func playStartSound() {
-        play(.start)
+    func playStartSound(level: Double) {
+        play(.start, level: level)
     }
 
-    func playStopSound() {
-        play(.stop)
+    func playStopSound(level: Double) {
+        play(.stop, level: level)
     }
 
-    func playEscSound() {
-        play(.esc)
+    func playEscSound(level: Double) {
+        play(.esc, level: level)
     }
 
     private func reloadCustomSoundsOnQueue(startURL: URL?, stopURL: URL?) {
@@ -65,7 +65,13 @@ final class SoundPlaybackEngine: @unchecked Sendable {
         customStopSound = makePlayer(from: stopURL, volume: 0.4)
     }
 
-    private func play(_ sound: Sound) {
+    static func playbackVolume(level: Double, isCancel: Bool) -> Float {
+        let level = CustomSoundManager.clampedVolume(level)
+        // Squared so equal slider steps sound evenly spaced.
+        return (isCancel ? 0.3 : 0.4) * Float(level * level)
+    }
+
+    private func play(_ sound: Sound, level: Double) {
         queue.async { [weak self] in
             guard let self else { return }
 
@@ -79,6 +85,7 @@ final class SoundPlaybackEngine: @unchecked Sendable {
                 player = self.escSound
             }
 
+            player?.volume = Self.playbackVolume(level: level, isCancel: sound == .esc)
             player?.play()
         }
     }

@@ -257,6 +257,12 @@ enum BackupImporter {
         if let soundFeedback = general.isSoundFeedbackEnabled {
             soundManager.isEnabled = soundFeedback
         }
+        if let volume = general.startSoundVolume {
+            CustomSoundManager.shared.setVolume(volume, for: .start)
+        }
+        if let volume = general.stopSoundVolume {
+            CustomSoundManager.shared.setVolume(volume, for: .stop)
+        }
         if let muteSystem = general.isSystemMuteEnabled {
             mediaController.isSystemMuteEnabled = muteSystem
         }

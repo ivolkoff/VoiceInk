@@ -3,6 +3,7 @@ import SwiftUI
 struct TranscriptionDetailView: View {
     let transcription: Transcription
     var onInfoTap: (() -> Void)?
+    @State private var showsChanges = false
 
     private var hasAudioFile: Bool {
         if let urlString = transcription.audioFileURL,
@@ -15,20 +16,30 @@ struct TranscriptionDetailView: View {
 
     var body: some View {
         VStack(spacing: 12) {
+            if transcription.successfulEnhancedText != nil {
+                Toggle("Show Changes", isOn: $showsChanges)
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .padding(.horizontal, 16)
+            }
             ScrollView {
                 VStack(spacing: 16) {
-                    MessageBubble(
-                        label: "Original",
-                        text: transcription.text,
-                        isEnhanced: false
-                    )
-
-                    if let enhancedText = transcription.enhancedText {
+                    if showsChanges, let enhanced = transcription.successfulEnhancedText {
+                        TranscriptChangesView(changes: HistoryTextDiff.lines(original: transcription.text, enhanced: enhanced))
+                    } else {
                         MessageBubble(
-                            label: "Enhanced",
-                            text: enhancedText,
-                            isEnhanced: true
+                            label: "Original",
+                            text: transcription.text,
+                            isEnhanced: false
                         )
+
+                        if let enhancedText = transcription.enhancedText {
+                            MessageBubble(
+                                label: "Enhanced",
+                                text: enhancedText,
+                                isEnhanced: true
+                            )
+                        }
                     }
                 }
                 .padding(16)
@@ -53,6 +64,7 @@ struct TranscriptionDetailView: View {
         }
         .padding(.vertical, 12)
         .background(Color(NSColor.controlBackgroundColor))
+        .onChange(of: transcription.id) { _, _ in showsChanges = false }
     }
 }
 
