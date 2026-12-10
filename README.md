@@ -28,6 +28,13 @@ After dedicating the past 5 months to developing this app, I've decided to open 
 
 My goal is to make it **the most efficient and privacy-focused voice-to-text solution for macOS** that is a joy to use. While the source code is now open for experienced developers to build and contribute, purchasing a license helps support continued development and gives you access to automatic updates, priority support, and upcoming features.
 
+## Download this fork
+
+Download the [latest local build for Apple silicon](https://github.com/ivolkoff/VoiceInk/releases/latest).
+Every push to `main` builds on the owner's Mac and publishes a DMG with a SHA-256 checksum.
+These builds use the local VoiceInk signature and are not notarized by Apple.
+See [local release setup and installation](docs/local-releases.md).
+
 ## Features
 
 - 🎙️ **Accurate Transcription**: Local AI models that transcribe your voice to text with 99% accuracy, almost instantly

@@ -1,0 +1,77 @@
+name: Fork Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: voiceink-fork-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'ivolkoff/VoiceInk' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, macOS, ARM64, voiceink-mac]
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      - name: Add Homebrew tools
+        run: echo '/opt/homebrew/bin' >> "$GITHUB_PATH"
+
+      - name: Build signed DMG
+        id: build
+        run: bash scripts/build-release.sh "$RUNNER_TEMP/voiceink-release"
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.build.outputs.version }}
+          FILENAME: ${{ steps.build.outputs.filename }}
+        run: |
+          set -euo pipefail
+          tag="fork-v${VERSION}-${GITHUB_RUN_NUMBER}"
+          notes="$RUNNER_TEMP/voiceink-release-notes.md"
+          cat > "$notes" <<EOF_NOTES
+          VoiceInk ${VERSION}, local build ${GITHUB_RUN_NUMBER} for Apple silicon (arm64).
+          Commit: ${GITHUB_SHA}
+
+          Built on the owner's Mac and signed with VoiceInk Local; not notarized by Apple.
+          Open the DMG and drag VoiceInk.app to Applications. macOS may ask you to allow the app in System Settings → Privacy & Security on the first launch.
+          SHA256SUMS contains the checksum of the DMG. Transcription models are downloaded by the app separately.
+          EOF_NOTES
+          printf '## Download\n\n[VoiceInk release](https://github.com/%s/releases/tag/%s)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
+          is_draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)"
+          if [[ "$is_draft" == false ]]; then
+            echo "Release already published; keeping its verified assets."
+            exit 0
+          fi
+          if [[ "$is_draft" != true ]]; then
+            gh release create "$tag" --draft --target "$GITHUB_SHA" \
+              --title "VoiceInk ${VERSION}-fork.${GITHUB_RUN_NUMBER}" --notes-file "$notes"
+          fi
+          # Retrying an older failed run must not replace a newer successful download.
+          gh release list --limit 100 --json tagName,isDraft \
+            --jq '.[] | select(.isDraft == false) | .tagName' > "$RUNNER_TEMP/voiceink-release-tags"
+          make_latest=true
+          while IFS= read -r existing_tag; do
+            existing_run="${existing_tag##*-}"
+            if [[ "$existing_tag" == fork-v* && "$existing_run" =~ ^[0-9]+$ ]] \
+              && (( 10#$existing_run > 10#$GITHUB_RUN_NUMBER )); then
+              make_latest=false
+            fi
+          done < "$RUNNER_TEMP/voiceink-release-tags"
+          gh release upload "$tag" "$RUNNER_TEMP/voiceink-release/$FILENAME" \
+            "$RUNNER_TEMP/voiceink-release/SHA256SUMS" --clobber
+          gh release edit "$tag" --draft=false --latest="$make_latest"
