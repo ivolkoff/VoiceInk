@@ -29,7 +29,7 @@ fi
 echo "Stripping Backblaze placeholder symlinks (.BC.D_*)..."
 find "$APP" -name ".BC.D_*" -type l -delete 2>/dev/null || true
 
-sign() { codesign --force --sign "$ID" --timestamp=none "$1" >/dev/null 2>&1 && echo "  signed $(basename "$1")"; }
+sign() { codesign --force --sign "$ID" --timestamp=none "$1" >/dev/null && echo "  signed $(basename "$1")"; }
 
 echo "Signing nested code (inside-out) with '$ID'..."
 # Sparkle auto-updater pieces (version dir may be B)

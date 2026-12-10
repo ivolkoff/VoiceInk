@@ -26,6 +26,18 @@ The checkout is separate from the working source tree. No app is installed or la
 To check the service: `cd ~/actions-runner-voiceink && ./svc.sh status`.
 To stop/start it: `./svc.sh stop` / `./svc.sh start` in that directory.
 
+The launch agent uses `SessionCreate=false`, matching the working t3code runner, so signing can
+access the login session's keychain. New runner releases may install a template with
+`SessionCreate=true`, which can make signing fail only in the service ([runner issue #3407](https://github.com/actions/runner/issues/3407)).
+After reinstalling the service, stop it, set this flag, and start it again:
+
+```sh
+cd ~/actions-runner-voiceink
+./svc.sh stop
+/usr/libexec/PlistBuddy -c 'Set :SessionCreate false' ~/Library/LaunchAgents/actions.runner.ivolkoff-VoiceInk.VoiceInk-Mac.plist
+./svc.sh start
+```
+
 ## Signing and installation
 
 This is the existing `LOCAL_BUILD` configuration, compiled in Release mode for arm64.
