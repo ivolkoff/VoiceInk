@@ -24,7 +24,7 @@ enum AppSearchIndex {
                             destination: .page(page), keywords: page.rawValue + " " + keywords(for: page))
         }
         let settings: [(ViewType, [String])] = [
-            (.settings, ["Shortcuts", "Primary Shortcut", "Secondary Shortcut", "Additional Shortcuts", "Cancel Recording", "Recording Feedback", "Interface Language", "Recorder Style", "Hide Dock Icon", "Launch at Login", "Show Announcements", "Export Settings", "Import Settings", "Diagnostics", "Keep Clipboard Content", "Paste in Chunks", "Paste Method", "Sound Feedback", "Start sound volume", "Stop sound volume", "Mute Audio While Recording", "Audio Cleanup"]),
+            (.settings, ["Shortcuts", "Primary Shortcut", "Secondary Shortcut", "Additional Shortcuts", "Cancel Recording", "Recording Feedback", "Interface Language", "Recorder Style", "Hide Dock Icon", "Launch at Login", "Show Announcements", "Export Settings", "Import Settings", "Diagnostics", "Auto-check Updates", "Automatically Download Updates", "Check for Updates", "Keep Clipboard Content", "Paste in Chunks", "Paste Method", "Sound Feedback", "Start sound volume", "Stop sound volume", "Mute Audio While Recording", "Audio Cleanup"]),
             (.audioInput, ["Input Mode", "Available Devices", "Prioritized Devices"]),
             (.models, ["Default Model", "Model Settings", "Language"]),
             (.dictionary, ["Word Replacements", "Auto Learn"]),

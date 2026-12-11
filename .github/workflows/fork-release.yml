@@ -49,7 +49,7 @@ jobs:
 
           Built on the owner's Mac and signed with VoiceInk Local; not notarized by Apple.
           Open the DMG and drag VoiceInk.app to Applications. macOS may ask you to allow the app in System Settings → Privacy & Security on the first launch.
-          SHA256SUMS contains the checksum of the DMG. Transcription models are downloaded by the app separately.
+          Includes a signed Sparkle update feed (appcast.xml). SHA256SUMS contains checksums of the DMG and feed. Transcription models are downloaded by the app separately.
           EOF_NOTES
           printf '## Download\n\n[VoiceInk release](https://github.com/%s/releases/tag/%s)\n' "$GH_REPO" "$tag" >> "$GITHUB_STEP_SUMMARY"
           is_draft="$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true)"
@@ -73,5 +73,5 @@ jobs:
             fi
           done < "$RUNNER_TEMP/voiceink-release-tags"
           gh release upload "$tag" "$RUNNER_TEMP/voiceink-release/$FILENAME" \
-            "$RUNNER_TEMP/voiceink-release/SHA256SUMS" --clobber
+            "$RUNNER_TEMP/voiceink-release/SHA256SUMS" "$RUNNER_TEMP/voiceink-release/appcast.xml" --clobber
           gh release edit "$tag" --draft=false --latest="$make_latest"

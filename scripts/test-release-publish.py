@@ -55,6 +55,8 @@ code, commands = run_case("missing")
 assert code == 0
 create = next(c for c in commands if c[:2] == ["release", "create"])
 assert "--draft" in create and create[create.index("--target") + 1] == "a" * 40
+upload = next(c for c in commands if c[:2] == ["release", "upload"])
+assert any(a.endswith("/appcast.xml") for a in upload), "The release must include its signed update feed"
 assert commands[-1] == ["release", "edit", "fork-v1.2.3-4", "--draft=false", "--latest=true"]
 
 code, commands = run_case("false", "fork-v1.2.3-7")

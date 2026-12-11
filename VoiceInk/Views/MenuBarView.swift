@@ -8,7 +8,7 @@ struct MenuBarView: View {
     @EnvironmentObject var whisperModelManager: WhisperModelManager
     @EnvironmentObject var recordingShortcutManager: RecordingShortcutManager
     @EnvironmentObject var menuBarManager: MenuBarManager
-    // @EnvironmentObject var updaterViewModel: UpdaterViewModel  // Auto-update disabled
+    @EnvironmentObject var updaterViewModel: UpdaterViewModel
     @EnvironmentObject var enhancementService: AIEnhancementService
     @EnvironmentObject var aiService: AIService
     @EnvironmentObject var meetingRecorder: MeetingRecorder
@@ -270,11 +270,10 @@ struct MenuBarView: View {
             
             Divider()
             
-            // Auto-update disabled
-            // Button("Check for Updates") {
-            //     updaterViewModel.checkForUpdates()
-            // }
-            // .disabled(!updaterViewModel.canCheckForUpdates)
+            Button("Check for Updates") {
+                updaterViewModel.checkForUpdates()
+            }
+            .disabled(!updaterViewModel.canCheckForUpdates)
             
             Button("Help and Support") {
                 EmailSupport.openSupportEmail()

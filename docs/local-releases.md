@@ -4,11 +4,13 @@ Every push to `main` in `ivolkoff/VoiceInk` runs **Fork Release** on the owner's
 The workflow can also be started manually from GitHub Actions on `main`.
 Download the latest build from <https://github.com/ivolkoff/VoiceInk/releases/latest>.
 
-Each release includes `VoiceInk-<version>-fork.<run>-arm64.dmg` and `SHA256SUMS`.
+Each release includes `VoiceInk-<version>-fork.<run>-arm64.dmg`, `appcast.xml`, and `SHA256SUMS`.
 The release tag is `fork-v<version>-<run>` and points to the exact workflow commit.
-The app version comes from the Xcode project; the GitHub run number becomes the build number.
+The app version comes from the Xcode project. The bundle build version is `<project-build>.<run>`
+(e.g. `202.3`), so Sparkle considers it newer than both the original local build `202` and
+previous fork builds `1`, `2`, etc. Subsequent runs increase the second component.
 Published releases keep their verified assets when a workflow is rerun. Incomplete draft releases
-can be retried and stay draft until both assets upload. Retrying an older failed run does not
+can be retried and stay draft until all assets upload. Retrying an older failed run does not
 replace a newer release at the latest-download link.
 
 ## Build machine
@@ -53,10 +55,34 @@ For a local packaging run without publishing or installing:
 bash scripts/build-release.sh /tmp/voiceink-release
 ```
 
+## Automatic updates
+
+Sparkle checks <https://github.com/ivolkoff/VoiceInk/releases/latest/download/appcast.xml>.
+Every build generates and signs that feed and its DMG using the dedicated Keychain account
+`ivolkoff.VoiceInk`. The public key is embedded in `VoiceInk/Info.plist`; the private key stays
+in the build Mac's login Keychain and is never uploaded to GitHub. Both the feed and archive
+must verify before the app accepts an update. The archive is verified before extraction.
+
+The initial key is created once with Sparkle's `generate_keys --account ivolkoff.VoiceInk`.
+Subsequent builds only look up this existing key and fail if it doesn't match the app's public key.
+Keep this Keychain item backed up: losing it prevents signing updates for installed copies.
+The Sparkle command line tools come from the pinned Swift package in the release DerivedData.
+
+Automatic checks and downloads default to enabled. The user can change both in Settings → General
+and can manually check from the app menu, menu bar, or Settings. Sparkle manages the check schedule
+and prompts/installation at the normal safe time; the build job never replaces the running app.
+
+Older builds had their updater disabled and cannot activate this change themselves. Install the
+first updater-enabled release once from the DMG; later releases use the built-in updater.
+
+Validation: `python3 scripts/test-release-publish.py`, `shellcheck scripts/build-release.sh`,
+`actionlint .github/workflows/fork-release.yml`, and the `VoiceInkTests` target. Packaging also
+verifies the DMG and feed signatures, feed URL/build/file size, and file checksums before publishing.
+
 ## Origin
 
 Adapted from `ivolkoff/t3code`'s `.github/workflows/fork-release.yml`
 (blob `0b207fb1a07a420a21d40db2f366ddcd487d4ff9`, inspected 2026-12-10).
 Kept the local macOS runner and GitHub Releases approach. Added push-to-main triggering;
 replaced Electron packaging with Xcode plus the existing VoiceInk signing script.
-Windows builds, npm, upstream releases and auto-updates are not part of this workflow.
+Windows builds, npm and upstream releases are not part of this workflow.
