@@ -55,7 +55,7 @@ final class QuickHistoryController: NSObject {
         .environmentObject(engine)
         .environmentObject(enhancementService)
 
-        let panel = QuickHistoryPanel(size: NSSize(width: 680, height: 470))
+        let panel = QuickHistoryPanel(size: QuickHistoryView.panelSize)
         panel.onEscape = { [weak self] in
             self?.handleEscape()
         }

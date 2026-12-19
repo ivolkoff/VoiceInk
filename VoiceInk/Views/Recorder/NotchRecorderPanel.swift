@@ -108,11 +108,3 @@ class NotchRecorderPanel: KeyablePanel {
         NotificationCenter.default.removeObserver(self)
     }
 }
-
-class NotchRecorderHostingController<Content: View>: NSHostingController<Content> {
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        view.wantsLayer = true
-        view.layer?.backgroundColor = NSColor.clear.cgColor
-    }
-}

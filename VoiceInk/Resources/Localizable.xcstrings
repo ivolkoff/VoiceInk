@@ -6315,6 +6315,26 @@
         }
       }
     },
+    "Include vocabulary": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Добавлять слова из словаря"
+          }
+        }
+      }
+    },
+    "Send up to 500 of the most recently added terms with this prompt.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вместе с этим промптом модель получит до 500 последних слов, добавленных в словарь."
+          }
+        }
+      }
+    },
     "Use System Template": {
       "localizations": {
         "ru": {

@@ -20,6 +20,31 @@ struct DictionaryImportExportTests {
         )
     }
 
+    @Test func promptVocabularyKeepsNewest500WithoutDeletingOlderWords() throws {
+        for i in 0...500 {
+            context.insert(VocabularyWord(word: "термин\(i)", dateAdded: Date(timeIntervalSince1970: Double(i))))
+        }
+        try context.save()
+        let vocabulary = CustomVocabularyService.shared.getCustomVocabulary(from: context, for: nil)
+        let expected = (1...500).reversed().map { "термин\($0)" }.joined(separator: ", ")
+        #expect(vocabulary == "Important Vocabulary: " + expected)
+        #expect(try context.fetchCount(FetchDescriptor<VocabularyWord>()) == 501)
+    }
+
+    @Test func vocabularyOptOutSurvivesPromptExportAndOldPromptsStillIncludeTerms() throws {
+        let prompt = CustomPrompt(title: "Выжимка", promptText: "Сократи", includeVocabulary: false)
+        let data = try JSONEncoder().encode(prompt)
+        let restored = try JSONDecoder().decode(CustomPrompt.self, from: data)
+        context.insert(VocabularyWord(word: "Паракит"))
+        try context.save()
+        #expect(CustomVocabularyService.shared.getCustomVocabulary(from: context, for: restored).isEmpty)
+
+        var legacy = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        legacy.removeValue(forKey: "includeVocabulary")
+        let oldPrompt = try JSONDecoder().decode(CustomPrompt.self, from: JSONSerialization.data(withJSONObject: legacy))
+        #expect(CustomVocabularyService.shared.getCustomVocabulary(from: context, for: oldPrompt) == "Important Vocabulary: Паракит")
+    }
+
     private func words(in context: ModelContext) throws -> Set<String> {
         Set(try context.fetch(FetchDescriptor<VocabularyWord>()).map(\.word))
     }

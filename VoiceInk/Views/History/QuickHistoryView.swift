@@ -3,6 +3,7 @@ import SwiftData
 import SwiftUI
 
 struct QuickHistoryView: View {
+    static let panelSize = NSSize(width: 760, height: 530)
     @ObservedObject var viewModel: QuickHistoryViewModel
     let onPaste: (Transcription) -> Void
     let onDismiss: () -> Void
@@ -21,7 +22,7 @@ struct QuickHistoryView: View {
                 historyView
             }
         }
-        .frame(width: 680, height: 470)
+        .frame(width: Self.panelSize.width, height: Self.panelSize.height)
         .background {
             VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
             Color(NSColor.windowBackgroundColor).opacity(0.5)

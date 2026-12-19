@@ -7,7 +7,8 @@ class CustomVocabularyService {
 
     private init() {}
 
-    func getCustomVocabulary(from context: ModelContext) -> String {
+    func getCustomVocabulary(from context: ModelContext, for prompt: CustomPrompt?) -> String {
+        guard prompt?.includeVocabulary != false else { return "" }
         guard let customWords = getCustomVocabularyWords(from: context), !customWords.isEmpty else {
             return ""
         }
@@ -17,7 +18,11 @@ class CustomVocabularyService {
     }
 
     private func getCustomVocabularyWords(from context: ModelContext) -> [String]? {
-        let descriptor = FetchDescriptor<VocabularyWord>(sortBy: [SortDescriptor(\VocabularyWord.word)])
+        var descriptor = FetchDescriptor<VocabularyWord>(sortBy: [
+            SortDescriptor(\VocabularyWord.dateAdded, order: .reverse),
+            SortDescriptor(\VocabularyWord.word)
+        ])
+        descriptor.fetchLimit = 500
 
         do {
             let items = try context.fetch(descriptor)

@@ -62,9 +62,10 @@ class MiniWindowManager: ObservableObject {
         deinitializeWindow()
         let metrics = MiniRecorderPanel.calculateWindowMetrics()
         let newPanel = MiniRecorderPanel(contentRect: metrics)
-        let view = makeView(self)
-        let hostingController = NSHostingController(rootView: view)
-        newPanel.contentView = hostingController.view
+        let hostingView = NSHostingView(rootView: makeView(self))
+        // The panel owns its frame. SwiftUI sizing can cause a layout loop on show.
+        hostingView.sizingOptions = []
+        newPanel.contentView = hostingView
         panel = newPanel
         windowController = NSWindowController(window: newPanel)
         newPanel.orderFrontRegardless()

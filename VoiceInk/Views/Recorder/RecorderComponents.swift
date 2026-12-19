@@ -79,21 +79,67 @@ struct RecorderRecordButton: View {
 
 // MARK: - Processing Indicator
 
-struct ProcessingIndicator: View {
-    @State private var rotation: Double = 0
+struct ProcessingIndicator: NSViewRepresentable {
     let color: Color
 
-    var body: some View {
-        Circle()
-            .trim(from: 0.1, to: 0.9)
-            .stroke(color, lineWidth: 1.7)
-            .frame(width: 14, height: 14)
-            .rotationEffect(.degrees(rotation))
-            .onAppear {
-                withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) {
-                    rotation = 360
-                }
+    final class SpinnerView: NSView {
+        let arc = CAShapeLayer()
+
+        override init(frame: NSRect) {
+            super.init(frame: frame)
+            wantsLayer = true
+            arc.fillColor = nil
+            arc.lineWidth = 1.7
+            arc.strokeStart = 0.1
+            arc.strokeEnd = 0.9
+            layer?.addSublayer(arc)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil else {
+                arc.removeAnimation(forKey: "spin")
+                return
             }
+            LayerMotion.matchBackingScale(of: [arc], in: self)
+            let spin = CABasicAnimation(keyPath: "transform.rotation.z")
+            spin.fromValue = 0
+            spin.toValue = -2 * Double.pi
+            spin.duration = 1
+            spin.repeatCount = .infinity
+            spin.timingFunction = CAMediaTimingFunction(name: .linear)
+            spin.preferredFrameRateRange = LayerMotion.smoothFrameRate
+            arc.add(spin, forKey: "spin")
+        }
+
+        override func viewDidChangeBackingProperties() {
+            super.viewDidChangeBackingProperties()
+            LayerMotion.matchBackingScale(of: [arc], in: self)
+        }
+
+        override func layout() {
+            super.layout()
+            LayerMotion.withoutActions {
+                arc.bounds = bounds
+                arc.position = CGPoint(x: bounds.midX, y: bounds.midY)
+                arc.path = Circle().path(in: bounds.insetBy(dx: 1, dy: 1)).cgPath
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    func makeNSView(context: Context) -> SpinnerView {
+        SpinnerView(frame: .zero)
+    }
+
+    func updateNSView(_ view: SpinnerView, context: Context) {
+        LayerMotion.withoutActions {
+            view.arc.strokeColor = color.resolve(in: context.environment).cgColor
+        }
     }
 }
 

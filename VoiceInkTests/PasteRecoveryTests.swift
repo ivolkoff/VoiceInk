@@ -4,10 +4,24 @@ import Testing
 
 @MainActor
 struct PasteRecoveryTests {
+    private let concealed = NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")
+
     private func withClipboard(_ body: (NSPasteboard) async throws -> Void) async rethrows {
         let board = NSPasteboard(name: .init("VoiceInkTests.recovery.\(UUID().uuidString)"))
         defer { board.releaseGlobally() }
         try await body(board)
+    }
+
+    @Test(arguments: [true, false])
+    func onlyTemporaryClipboardWritesAreConcealed(transient: Bool) async {
+        await withClipboard { board in
+            let watcher = PasteReadWatcher(text: "текст")
+            #expect(watcher.write(to: board, transient: transient, sessionID: "test"))
+            #expect(board.types?.contains(concealed) == transient)
+            #expect(!watcher.didRead)
+            #expect(ClipboardManager.setClipboard("копия", transient: transient, on: board))
+            #expect(board.types?.contains(concealed) == transient)
+        }
     }
 
     @Test func unreadPartialPasteKeepsFullTextWithoutTransientMarkers() async {
@@ -20,6 +34,7 @@ struct PasteRecoveryTests {
             #expect(board.string(forType: .string) == "первый чанк и оставшийся текст")
             #expect(board.string(forType: ClipboardManager.pasteSessionType) == nil)
             #expect(board.data(forType: ClipboardManager.transientType) == nil)
+            #expect(board.data(forType: concealed) == nil)
         }
     }
 

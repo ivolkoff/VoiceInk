@@ -53,6 +53,26 @@ struct RecorderScreenResolverTests {
         #expect(fallback.notchWidth == 180 && fallback.notchHeight == 37)
     }
 
+    @Test func recorderAnimationsStopWhenRemovedFromPanel() throws {
+        let panel = MiniRecorderPanel(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40))
+        let content = try #require(panel.contentView)
+        let bars = AudioVisualizer.BarsView(frame: NSRect(x: 0, y: 0, width: 73, height: 28))
+        let spinner = ProcessingIndicator.SpinnerView(frame: NSRect(x: 0, y: 0, width: 16, height: 16))
+        content.addSubview(bars)
+        content.addSubview(spinner)
+        #expect(bars.link == nil)
+        bars.isActive = true
+        #expect(bars.link != nil)
+        #expect(spinner.arc.animation(forKey: "spin") != nil)
+        bars.isActive = false
+        #expect(bars.link == nil)
+        bars.isActive = true
+        bars.removeFromSuperview()
+        spinner.removeFromSuperview()
+        #expect(bars.link == nil)
+        #expect(spinner.arc.animation(forKey: "spin") == nil)
+    }
+
     /// Moves the real cursor, so it only runs on request:
     /// `TEST_RUNNER_VOICEINK_CURSOR_TESTS=1 xcodebuild test …`
     @Test(.enabled(if: ProcessInfo.processInfo.environment["VOICEINK_CURSOR_TESTS"] == "1"))

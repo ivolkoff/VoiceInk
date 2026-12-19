@@ -27,6 +27,7 @@ struct PromptEditorView: View {
     @State private var description: String
     @State private var triggerWords: [String]
     @State private var useSystemInstructions: Bool
+    @State private var includeVocabulary = true
     @State private var showingIconPicker = false
     @State private var triggerConflictOwner: String?
 
@@ -55,6 +56,7 @@ struct PromptEditorView: View {
             _description = State(initialValue: prompt.description ?? "")
             _triggerWords = State(initialValue: prompt.triggerWords)
             _useSystemInstructions = State(initialValue: prompt.useSystemInstructions)
+            _includeVocabulary = State(initialValue: prompt.includeVocabulary)
         }
     }
     
@@ -70,7 +72,7 @@ struct PromptEditorView: View {
         VStack(spacing: 0) {
             // Header
             HStack(spacing: 12) {
-                Text(isEditingPredefinedPrompt ? "Edit Trigger Words" : (mode == .add ? "New Prompt" : "Edit Prompt"))
+                Text(mode == .add ? "New Prompt" : "Edit Prompt")
                     .font(.headline)
                     .fontWeight(.semibold)
                     .foregroundColor(.primary)
@@ -131,14 +133,22 @@ struct PromptEditorView: View {
         .background(Color(NSColor.windowBackgroundColor))
     }
 
+    private var vocabularyToggle: some View {
+        Toggle(isOn: $includeVocabulary) {
+            HStack(spacing: 4) {
+                Text("Include vocabulary")
+                InfoTip("Send up to 500 of the most recently added terms with this prompt.")
+            }
+        }
+        .toggleStyle(.switch)
+    }
+
     // MARK: - Predefined Prompt Form
 
     private var predefinedPromptForm: some View {
         Form {
             Section {
-                Text("You can only customize the trigger words for system prompts.")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
+                vocabularyToggle
             } header: {
                 Text("Editing: \(title)")
             }
@@ -207,6 +217,7 @@ struct PromptEditorView: View {
                     }
                 }
                 .toggleStyle(.switch)
+                vocabularyToggle
             } header: {
                 Text("Instructions")
             }
@@ -271,7 +282,8 @@ struct PromptEditorView: View {
                 icon: selectedIcon,
                 description: description.isEmpty ? nil : description,
                 triggerWords: triggerWords,
-                useSystemInstructions: useSystemInstructions
+                useSystemInstructions: useSystemInstructions,
+                includeVocabulary: includeVocabulary
             )
         case .edit(let prompt):
             let updatedPrompt = CustomPrompt(
@@ -283,7 +295,8 @@ struct PromptEditorView: View {
                 description: prompt.isPredefined ? prompt.description : (description.isEmpty ? nil : description),
                 isPredefined: prompt.isPredefined,
                 triggerWords: triggerWords,
-                useSystemInstructions: useSystemInstructions
+                useSystemInstructions: useSystemInstructions,
+                includeVocabulary: includeVocabulary
             )
             enhancementService.updatePrompt(updatedPrompt)
         }

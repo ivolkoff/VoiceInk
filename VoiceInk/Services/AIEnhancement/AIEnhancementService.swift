@@ -221,7 +221,10 @@ class AIEnhancementService: ObservableObject {
             ""
         }
 
-        let customVocabulary = customVocabularyService.getCustomVocabulary(from: modelContext)
+        let prompt = activePrompt
+            ?? allPrompts.first(where: { $0.id == PredefinedPrompts.defaultPromptId && $0.isActive })
+            ?? allPrompts.first(where: { $0.isActive })
+        let customVocabulary = customVocabularyService.getCustomVocabulary(from: modelContext, for: prompt)
 
         let allContextSections = selectedTextContext + clipboardContext + screenCaptureContext
 
@@ -240,17 +243,10 @@ class AIEnhancementService: ObservableObject {
 
         let finalContextSection = allContextSections + customVocabularySection
 
-        if let activePrompt = activePrompt {
-            if activePrompt.id == PredefinedPrompts.assistantPromptId {
-                return activePrompt.promptText + finalContextSection
-            } else {
-                return activePrompt.finalPromptText + finalContextSection
-            }
-        } else {
-            let defaultPrompt = allPrompts.first(where: { $0.id == PredefinedPrompts.defaultPromptId && $0.isActive })
-                ?? allPrompts.first(where: { $0.isActive })
-            return (defaultPrompt?.finalPromptText ?? "Improve the following transcript.") + finalContextSection
+        if let prompt, prompt.id == PredefinedPrompts.assistantPromptId {
+            return prompt.promptText + finalContextSection
         }
+        return (prompt?.finalPromptText ?? "Improve the following transcript.") + finalContextSection
     }
 
     private func makeRequest(text: String, mode: EnhancementPrompt) async throws -> String {
@@ -662,8 +658,11 @@ class AIEnhancementService: ObservableObject {
         screenCaptureService.lastCapturedText = nil
     }
 
-    func addPrompt(title: String, promptText: String, icon: PromptIcon = "doc.text.fill", description: String? = nil, triggerWords: [String] = [], useSystemInstructions: Bool = true) {
-        let newPrompt = CustomPrompt(title: title, promptText: promptText, icon: icon, description: description, isPredefined: false, triggerWords: triggerWords, useSystemInstructions: useSystemInstructions)
+    func addPrompt(title: String, promptText: String, icon: PromptIcon = "doc.text.fill", description: String? = nil,
+                   triggerWords: [String] = [], useSystemInstructions: Bool = true, includeVocabulary: Bool = true) {
+        let newPrompt = CustomPrompt(title: title, promptText: promptText, icon: icon, description: description,
+                                     triggerWords: triggerWords, useSystemInstructions: useSystemInstructions,
+                                     includeVocabulary: includeVocabulary)
         // The old count==1 guard never fired: the predefined prompts are always present.
         let isFirstCustomPrompt = !customPrompts.contains(where: { !$0.isPredefined })
         customPrompts.append(newPrompt)
@@ -710,7 +709,8 @@ class AIEnhancementService: ObservableObject {
                     description: template.description,
                     isPredefined: true,
                     triggerWords: updatedPrompt.triggerWords,
-                    useSystemInstructions: template.useSystemInstructions
+                    useSystemInstructions: template.useSystemInstructions,
+                    includeVocabulary: updatedPrompt.includeVocabulary
                 )
                 customPrompts[existingIndex] = updatedPrompt
             } else {

@@ -60,9 +60,12 @@ class NotchWindowManager: ObservableObject {
         deinitializeWindow()
         let metrics = NotchRecorderPanel.calculateWindowMetrics(on: RecorderScreenResolver.resolve())
         let newPanel = NotchRecorderPanel(contentRect: metrics.frame)
-        let view = makeView(self, newPanel.screenMetrics)
-        let hostingController = NotchRecorderHostingController(rootView: view)
-        newPanel.contentView = hostingController.view
+        let hostingView = NSHostingView(rootView: makeView(self, newPanel.screenMetrics))
+        // The panel owns its frame. SwiftUI sizing can cause a layout loop on show.
+        hostingView.sizingOptions = []
+        hostingView.wantsLayer = true
+        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
+        newPanel.contentView = hostingView
         panel = newPanel
         windowController = NSWindowController(window: newPanel)
         newPanel.orderFrontRegardless()
