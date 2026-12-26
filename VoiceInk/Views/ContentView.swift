@@ -61,6 +61,7 @@ struct ContentView: View {
     private let logger = Logger(subsystem: "com.prakashjoshipax.voiceink", category: "ContentView")
     @Environment(\.modelContext) private var modelContext
     @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var menuBarManager: MenuBarManager
     @EnvironmentObject private var engine: VoiceInkEngine
     @EnvironmentObject private var whisperModelManager: WhisperModelManager
     @EnvironmentObject private var transcriptionModelManager: TranscriptionModelManager
@@ -158,38 +159,27 @@ struct ContentView: View {
         .onDisappear {
             logger.notice("ContentView disappeared")
         }
+        .onChange(of: menuBarManager.mainWindowNavigation.pendingDestination, initial: true) { _, destination in
+            guard let destination else { return }
+            menuBarManager.mainWindowNavigation.pendingDestination = nil
+            navigate(to: destination)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .navigateToDestination)) { notification in
-            if let destination = notification.userInfo?["destination"] as? String {
-                searchQuery = ""
-                searchModelName = nil
-                searchModeID = nil
-                logger.notice("navigateToDestination received: \(destination, privacy: .public)")
-                switch destination {
-                case "Settings":
-                    selectedView = .settings
-                case "AI Models":
-                    selectedView = .models
-                case "VoiceInk Pro":
-                    selectedView = .license
-                case "History":
-                    selectedView = .history
-                case "Permissions":
-                    selectedView = .permissions
-                case "Enhancement":
-                    selectedView = .enhancement
-                case "Transcribe Audio":
-                    selectedView = .transcribeAudio
-                case "Meetings":
-                    selectedView = .meetings
-                case "Power Mode":
-                    selectedView = .powerMode
-                default:
-                    break
-                }
+            if let name = notification.userInfo?["destination"] as? String,
+               let destination = ViewType(rawValue: name) {
+                navigate(to: destination)
             }
         }
     }
-    
+
+    private func navigate(to destination: ViewType) {
+        logger.notice("Navigating to \(destination.rawValue, privacy: .public)")
+        searchQuery = ""
+        searchModelName = nil
+        searchModeID = nil
+        selectedView = destination
+    }
+
     private var searchResultsView: some View {
         let results = AppSearchIndex.results(
             for: searchQuery,

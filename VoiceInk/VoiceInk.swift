@@ -294,7 +294,7 @@ struct VoiceInkApp: App {
     }
 
     var body: some Scene {
-        WindowGroup {
+        WindowGroup(id: MainWindowNavigation.sceneID) {
             if hasCompletedOnboarding {
                 ContentView()
                     .environmentObject(engine)

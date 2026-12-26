@@ -3,7 +3,24 @@ import SwiftData
 import AppKit
 import OSLog
 
+@Observable
+final class MainWindowNavigation {
+    static let sceneID = "voiceink-main"
+
+    // A menu command can arrive before SwiftUI has created ContentView.
+    var pendingDestination: ViewType?
+
+    func navigate(to destination: ViewType, showExisting: () -> Bool, openWindow: (String) -> Void) {
+        pendingDestination = destination
+        if !showExisting() {
+            openWindow(Self.sceneID)
+        }
+    }
+}
+
 class MenuBarManager: ObservableObject {
+    let mainWindowNavigation = MainWindowNavigation()
+
     private let logger = Logger(subsystem: "com.prakashjoshipax.voiceink", category: "MenuBarManager")
     @Published var isMenuBarOnly: Bool {
         didSet {
@@ -88,28 +105,12 @@ class MenuBarManager: ObservableObject {
         }
     }
     
-    func openMainWindowAndNavigate(to destination: String) {
-        logger.notice("openMainWindowAndNavigate: requested destination=\(destination, privacy: .public), isMenuBarOnly=\(self.isMenuBarOnly, privacy: .public)")
-
+    func openMainWindowAndNavigate(to destination: ViewType, openWindow: (String) -> Void) {
+        logger.notice("Opening main window for \(destination.rawValue, privacy: .public)")
         NSApplication.shared.setActivationPolicy(.regular)
-        logger.notice("openMainWindowAndNavigate: activation policy set to .regular")
-
-        guard WindowManager.shared.showMainWindow() != nil else {
-            logger.error("openMainWindowAndNavigate: showMainWindow returned nil — cannot navigate to \(destination, privacy: .public)")
-            return
-        }
-
-        logger.notice("openMainWindowAndNavigate: window shown, posting navigation notification for \(destination, privacy: .public)")
-
-        // Post a notification to navigate to the desired destination
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-            NotificationCenter.default.post(
-                name: .navigateToDestination,
-                object: nil,
-                userInfo: ["destination": destination]
-            )
-            self?.logger.notice("openMainWindowAndNavigate: navigation notification posted for \(destination, privacy: .public)")
-        }
+        mainWindowNavigation.navigate(to: destination, showExisting: {
+            WindowManager.shared.showMainWindow() != nil
+        }, openWindow: openWindow)
     }
 
     func openHistoryWindow() {
