@@ -2,6 +2,7 @@ import SwiftUI
 import LaunchAtLogin
 
 struct MenuBarView: View {
+    @Environment(\.openWindow) private var openWindow
     @EnvironmentObject var engine: VoiceInkEngine
     @EnvironmentObject var recorderUIManager: RecorderUIManager
     @EnvironmentObject var transcriptionModelManager: TranscriptionModelManager
@@ -53,7 +54,7 @@ struct MenuBarView: View {
                         }
                         Divider()
                         Button("Open Meetings") {
-                            menuBarManager.openMainWindowAndNavigate(to: "Meetings")
+                            menuBarManager.openMainWindowAndNavigate(to: .meetings) { openWindow(id: $0) }
                         }
                     }
                     .disabled(meetingRecorder.state != .idle)
@@ -81,7 +82,7 @@ struct MenuBarView: View {
                 Divider()
 
                 Button("Manage Models") {
-                    menuBarManager.openMainWindowAndNavigate(to: "AI Models")
+                    menuBarManager.openMainWindowAndNavigate(to: .models) { openWindow(id: $0) }
                 }
             } label: {
                 HStack {
@@ -254,7 +255,7 @@ struct MenuBarView: View {
             }
             
             Button("Settings") {
-                menuBarManager.openMainWindowAndNavigate(to: "Settings")
+                menuBarManager.openMainWindowAndNavigate(to: .settings) { openWindow(id: $0) }
             }
             .keyboardShortcut(",", modifiers: .command)
             
