@@ -52,6 +52,10 @@ struct ModelCardView: View {
                         transcriptionModelManager: transcriptionModelManager
                     )
                 }
+            case .tinyASR:
+                if let tinyASR = model as? TinyASRModel {
+                    TinyASRModelCardView(model: tinyASR, manager: transcriptionModelManager)
+                }
             case .nativeApple:
                 if let nativeAppleModel = model as? NativeAppleModel {
                     NativeAppleModelCardView(

@@ -7,6 +7,34 @@ class TranscriptionModelManager: ObservableObject {
     @Published var currentTranscriptionModel: (any TranscriptionModel)?
     @Published var allAvailableModels: [any TranscriptionModel] = TranscriptionModelRegistry.models
 
+    @Published private(set) var tinyASRDownload: TinyASRPack?
+    private var tinyASRTask: Task<Void, Never>?
+
+    func downloadTinyASR(_ packs: [TinyASRPack], for model: TinyASRModel) {
+        guard tinyASRTask == nil else { return }
+        tinyASRTask = Task {
+            defer {
+                tinyASRDownload = nil
+                tinyASRTask = nil
+            }
+            do {
+                for pack in packs {
+                    try Task.checkCancellation()
+                    tinyASRDownload = pack
+                    try await model.download(pack)
+                }
+            } catch {
+                if !Task.isCancelled {
+                    NotificationManager.shared.showNotification(title: "TinyASR: \(error.localizedDescription)", type: .error)
+                }
+            }
+        }
+    }
+
+    func cancelTinyASRDownload() {
+        tinyASRTask?.cancel()
+    }
+
     private weak var whisperModelManager: WhisperModelManager?
     private weak var fluidAudioModelManager: FluidAudioModelManager?
 
@@ -42,6 +70,8 @@ class TranscriptionModelManager: ObservableObject {
                 return whisperModelManager?.availableModels.contains { $0.name == model.name } ?? false
             case .fluidAudio:
                 return fluidAudioModelManager?.isFluidAudioModelDownloaded(named: model.name) ?? false
+            case .tinyASR:
+                return (model as? TinyASRModel)?.installed.isEmpty == false
             case .nativeApple:
                 if #available(macOS 26, *) { return true } else { return false }
             case .custom:
@@ -69,7 +99,7 @@ class TranscriptionModelManager: ObservableObject {
     func loadCurrentTranscriptionModel() {
         if let savedModelName = UserDefaults.standard.string(forKey: "CurrentTranscriptionModel"),
            let savedModel = allAvailableModels.first(where: { $0.name == savedModelName }) {
-            guard isAvailableOnCurrentOS(savedModel) else {
+            guard isAvailableOnCurrentOS(savedModel), (savedModel as? TinyASRModel)?.installed.isEmpty != true else {
                 UserDefaults.standard.removeObject(forKey: "CurrentTranscriptionModel")
                 currentTranscriptionModel = nil
                 return
@@ -91,6 +121,10 @@ class TranscriptionModelManager: ObservableObject {
             return
         }
 
+        if let tinyASR = model as? TinyASRModel, tinyASR.installed.isEmpty {
+            NotificationManager.shared.showNotification(title: String(localized: "Download a TinyASR language pack first."), type: .error)
+            return
+        }
         self.currentTranscriptionModel = model
         UserDefaults.standard.set(model.name, forKey: "CurrentTranscriptionModel")
         ensureSelectedLanguageIsSupported(by: model)

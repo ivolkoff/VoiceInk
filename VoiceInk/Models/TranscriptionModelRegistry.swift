@@ -52,6 +52,8 @@ enum TranscriptionModelRegistry {
                 supportedLanguages: LanguageDictionary.forProvider(isMultilingual: true, provider: .fluidAudio)
             ),
 
+            TinyASRModel(),
+
             // Local Models
             WhisperModel(
                 name: "ggml-tiny",

@@ -1,5 +1,9 @@
 # Third-party notices
 
+## TinyASR — offline speech recognition
+
+[TinyASRSwift 0.3.0](https://github.com/cayde-6/TinyASRSwift/tree/706a0c8591e524e80a542babc6b07658ccfcd8cb), copyright 2026 Maxim Egorov, includes a modified [TinyASR runtime](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) by Dmitro Karaush / Telegram. The runtime and [downloadable models](https://huggingface.co/TelegramMessenger/TinyASR/tree/688bb321efd4609a4ff1378647faba0a6ce4e48e) use the Apache License 2.0. See the [license](https://github.com/cayde-6/TinyASRSwift/blob/v0.3.0/LICENSE), [notice](https://github.com/cayde-6/TinyASRSwift/blob/v0.3.0/NOTICE) and [Rust notices](https://github.com/cayde-6/TinyASRSwift/tree/v0.3.0/ThirdParty/Rust). [Silero VAD](https://github.com/snakers4/silero-vad) uses the MIT License.
+
 ## RuSwitcher — layout detection, key mapping, selection conversion
 
 Files `VoiceInk/LayoutSwitcher/{ShortWords,LayoutDetector,LayoutPair,LayoutMapper,SmartConvert,LayoutPolicy}.swift`

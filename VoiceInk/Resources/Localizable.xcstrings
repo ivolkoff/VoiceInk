@@ -2472,6 +2472,56 @@
         }
       }
     },
+    "Delete language pack?": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Удалить языковой пакет?"
+          }
+        }
+      }
+    },
+    "Download a TinyASR language pack first.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Сначала загрузите языковой пакет TinyASR."
+          }
+        }
+      }
+    },
+    "Download all · %@": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Загрузить все · %@"
+          }
+        }
+      }
+    },
+    "Installed: %lld": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Установлено: %lld"
+          }
+        }
+      }
+    },
+    "Offline recognition in 75 languages. Auto-detect uses downloaded languages only.": {
+      "localizations": {
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Распознаёт речь на 75 языках без интернета. Автоопределение работает только для загруженных языков."
+          }
+        }
+      }
+    },
     "Download": {
       "localizations": {
         "ru": {

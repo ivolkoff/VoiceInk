@@ -78,7 +78,7 @@ struct ModelManagementView: View {
               let model = transcriptionModelManager.allAvailableModels.first(where: { $0.name == searchModelName }) else { return }
         switch model.provider {
         case .custom: selectedFilter = .custom
-        case .whisper, .fluidAudio, .nativeApple: selectedFilter = .local
+        case .whisper, .fluidAudio, .tinyASR, .nativeApple: selectedFilter = .local
         default: selectedFilter = .cloud
         }
         // Wait for the chosen catalog filter to lay out its cards.
@@ -352,7 +352,7 @@ struct ModelManagementView: View {
             }
         case .local:
             return transcriptionModelManager.allAvailableModels.filter {
-                ($0.provider == .whisper || $0.provider == .nativeApple || $0.provider == .fluidAudio)
+                ($0.provider == .whisper || $0.provider == .nativeApple || $0.provider == .fluidAudio || $0.provider == .tinyASR)
                     && transcriptionModelManager.isAvailableOnCurrentOS($0)
             }
         case .cloud:

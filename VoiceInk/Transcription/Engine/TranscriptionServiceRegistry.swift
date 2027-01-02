@@ -30,6 +30,8 @@ class TranscriptionServiceRegistry {
             return localTranscriptionService
         case .fluidAudio:
             return fluidAudioTranscriptionService
+        case .tinyASR:
+            return TinyASRTranscriptionService()
         case .nativeApple:
             return nativeAppleTranscriptionService
         default:
