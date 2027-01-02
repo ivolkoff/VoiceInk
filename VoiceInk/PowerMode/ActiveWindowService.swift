@@ -2,6 +2,25 @@ import Foundation
 import AppKit
 import os
 
+enum RecordingModelRequest {
+    case useDefault
+    case configured(String)
+    case unavailable
+
+    func resolve(defaultModel: any TranscriptionModel, current: (any TranscriptionModel)?,
+                 isUsable: (any TranscriptionModel) -> Bool) -> (any TranscriptionModel)? {
+        switch self {
+        case .unavailable:
+            return nil
+        case .useDefault:
+            return isUsable(defaultModel) ? defaultModel : nil
+        case .configured(let name):
+            guard let current, current.name == name, isUsable(current) else { return nil }
+            return current
+        }
+    }
+}
+
 class ActiveWindowService: ObservableObject {
     static let shared = ActiveWindowService()
     @Published var currentApplication: NSRunningApplication?
@@ -22,21 +41,24 @@ class ActiveWindowService: ObservableObject {
     // This method is nonisolated async (runs off the caller's actor), so every read
     // of main-owned state — NSWorkspace and PowerModeManager's @Published
     // configurations — is hopped onto the main actor to avoid a data race.
-    func applyConfiguration(powerModeId: UUID? = nil) async {
-        if let powerModeId = powerModeId {
-            let config = await MainActor.run { PowerModeManager.shared.getConfiguration(with: powerModeId) }
-            if let config {
-                await MainActor.run {
-                    PowerModeManager.shared.setActiveConfiguration(config)
-                }
-                await PowerModeSessionManager.shared.beginSession(with: config)
-                return
-            }
+    func applyConfiguration(powerModeId: UUID? = nil) async -> RecordingModelRequest {
+        let config: PowerModeConfig?
+        if let powerModeId {
+            config = await MainActor.run { PowerModeManager.shared.getConfiguration(with: powerModeId) }
+        } else {
+            config = await activeConfiguration()
         }
+        guard !Task.isCancelled else { return .unavailable }
+        guard let config else { return powerModeId == nil ? .useDefault : .unavailable }
+        await MainActor.run { PowerModeManager.shared.setActiveConfiguration(config) }
+        await PowerModeSessionManager.shared.beginSession(with: config)
+        return config.selectedTranscriptionModelName.map(RecordingModelRequest.configured) ?? .useDefault
+    }
 
+    private func activeConfiguration() async -> PowerModeConfig? {
         guard let frontmostApp = await MainActor.run(resultType: NSRunningApplication?.self, body: { NSWorkspace.shared.frontmostApplication }),
               let bundleIdentifier = frontmostApp.bundleIdentifier else {
-            return
+            return nil
         }
 
         await MainActor.run {
@@ -62,11 +84,6 @@ class ActiveWindowService: ObservableObject {
             configToApply = await MainActor.run { PowerModeManager.shared.getDefaultConfiguration() }
         }
 
-        if let config = configToApply {
-            await MainActor.run {
-                PowerModeManager.shared.setActiveConfiguration(config)
-            }
-            await PowerModeSessionManager.shared.beginSession(with: config)
-        }
+        return configToApply
     }
 } 

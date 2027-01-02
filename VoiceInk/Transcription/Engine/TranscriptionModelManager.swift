@@ -64,24 +64,24 @@ class TranscriptionModelManager: ObservableObject {
     // MARK: - Computed: usable models
 
     var usableModels: [any TranscriptionModel] {
-        allAvailableModels.filter { model in
-            switch model.provider {
-            case .whisper:
-                return whisperModelManager?.availableModels.contains { $0.name == model.name } ?? false
-            case .fluidAudio:
-                return fluidAudioModelManager?.isFluidAudioModelDownloaded(named: model.name) ?? false
-            case .tinyASR:
-                return (model as? TinyASRModel)?.installed.isEmpty == false
-            case .nativeApple:
-                if #available(macOS 26, *) { return true } else { return false }
-            case .custom:
-                return true
-            default:
-                if let cloudProvider = CloudProviderRegistry.provider(for: model.provider) {
-                    return APIKeyManager.shared.hasAPIKey(forProvider: cloudProvider.providerKey)
-                }
-                return false
-            }
+        allAvailableModels.filter(isUsable)
+    }
+
+    func isUsable(_ model: any TranscriptionModel) -> Bool {
+        switch model.provider {
+        case .whisper:
+            return whisperModelManager?.availableModels.contains { $0.name == model.name } ?? false
+        case .fluidAudio:
+            return fluidAudioModelManager?.isFluidAudioModelDownloaded(named: model.name) ?? false
+        case .tinyASR:
+            return (model as? TinyASRModel)?.installed.isEmpty == false
+        case .nativeApple:
+            return isAvailableOnCurrentOS(model)
+        case .custom:
+            return true
+        default:
+            guard let provider = CloudProviderRegistry.provider(for: model.provider) else { return false }
+            return APIKeyManager.shared.hasAPIKey(forProvider: provider.providerKey)
         }
     }
 

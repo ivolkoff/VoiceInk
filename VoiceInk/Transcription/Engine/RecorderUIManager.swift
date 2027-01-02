@@ -85,7 +85,7 @@ class RecorderUIManager: ObservableObject {
     // MARK: - Mini Recorder Management
 
     func toggleMiniRecorder(powerModeId: UUID? = nil) async {
-        guard let engine = engine else { return }
+        guard let engine = engine, !engine.isEndingCapture else { return }
         logger.notice("toggleMiniRecorder called – visible=\(self.isMiniRecorderVisible, privacy: .public), state=\(String(describing: engine.recordingState), privacy: .public)")
 
         if isMiniRecorderVisible {

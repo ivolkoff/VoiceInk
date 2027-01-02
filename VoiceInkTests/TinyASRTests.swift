@@ -37,6 +37,18 @@ struct TinyASRTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
+    @Test @MainActor func powerModeDoesNotFallBackToAnotherProvider() throws {
+        let cloud = try #require(TranscriptionModelRegistry.models.first { $0.provider == .groq })
+        let local = TinyASRModel()
+        let request = RecordingModelRequest.configured(local.name)
+        let available: (any TranscriptionModel) -> Bool = { _ in true }
+        #expect(request.resolve(defaultModel: cloud, current: cloud, isUsable: available) == nil)
+        #expect(request.resolve(defaultModel: cloud, current: local, isUsable: { _ in false }) == nil)
+        #expect(request.resolve(defaultModel: cloud, current: local, isUsable: available)?.id == local.id)
+        #expect(RecordingModelRequest.unavailable.resolve(defaultModel: cloud, current: cloud, isUsable: available) == nil)
+        #expect(RecordingModelRequest.useDefault.resolve(defaultModel: local, current: cloud, isUsable: available)?.id == local.id)
+    }
+
     @Test @MainActor func unavailableLocalModelCannotLeaveCloudSelected() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let manager = TranscriptionModelManager(whisperModelManager: WhisperModelManager(modelsDirectory: folder),
