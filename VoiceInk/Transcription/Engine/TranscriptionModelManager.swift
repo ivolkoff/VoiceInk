@@ -122,6 +122,7 @@ class TranscriptionModelManager: ObservableObject {
         }
 
         if let tinyASR = model as? TinyASRModel, tinyASR.installed.isEmpty {
+            clearCurrentTranscriptionModel()
             NotificationManager.shared.showNotification(title: String(localized: "Download a TinyASR language pack first."), type: .error)
             return
         }

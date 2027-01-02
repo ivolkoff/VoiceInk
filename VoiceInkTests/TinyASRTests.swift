@@ -37,6 +37,36 @@ struct TinyASRTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
     }
 
+    @Test @MainActor func unavailableLocalModelCannotLeaveCloudSelected() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let manager = TranscriptionModelManager(whisperModelManager: WhisperModelManager(modelsDirectory: folder),
+                                                fluidAudioModelManager: FluidAudioModelManager())
+        let key = "CurrentTranscriptionModel"
+        let previous = UserDefaults.standard.string(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        let cloud = try #require(manager.allAvailableModels.first { $0.provider == .groq })
+        manager.currentTranscriptionModel = cloud
+        UserDefaults.standard.set(cloud.name, forKey: key)
+        manager.setDefaultTranscriptionModel(TinyASRModel(directory: folder))
+        #expect(manager.currentTranscriptionModel == nil)
+        #expect(UserDefaults.standard.string(forKey: key) == nil)
+    }
+
+    @Test func rejectsOversizeBeforeUnpacking() async throws {
+        let pack = TinyASRPack(file: "sample", codes: [], bytes: 2, sha256: "")
+        let url = URL(filePath: "/")
+        for length in [-1, 3] {
+            let response = URLResponse(url: url, mimeType: nil, expectedContentLength: length, textEncodingName: nil)
+            let stream = AsyncStream<UInt8> { continuation in
+                if length < 0 { for byte in UInt8(0)...2 { continuation.yield(byte) } }
+                continuation.finish()
+            }
+            await #expect(throws: URLError(.dataLengthExceedsMaximum)) {
+                try await pack.readArchive(stream, response: response)
+            }
+        }
+    }
+
     @Test func refusesCorruptDownload() throws {
         let pack = try #require(TinyASRPack.languages.first)
         #expect(throws: Error.self) { try pack.unpack(Data([0, 1, 2])) }

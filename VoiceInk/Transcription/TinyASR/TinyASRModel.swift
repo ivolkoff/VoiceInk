@@ -27,6 +27,16 @@ struct TinyASRPack: Hashable {
         }.joined(separator: ", ")
     }
 
+    func readArchive<Stream: AsyncSequence>(_ stream: Stream, response: URLResponse) async throws -> Data where Stream.Element == UInt8 {
+        guard response.expectedContentLength <= bytes else { throw URLError(.dataLengthExceedsMaximum) }
+        var archive = Data(capacity: bytes)
+        for try await byte in stream {
+            guard archive.count < bytes else { throw URLError(.dataLengthExceedsMaximum) }
+            archive.append(byte)
+        }
+        return archive
+    }
+
     func unpack(_ data: Data) throws -> Data {
         guard data.count == bytes, data.count >= 18,
               SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else {
@@ -85,9 +95,11 @@ struct TinyASRModel: TranscriptionModel {
             let target = directory.appending(path: item.file)
             if FileManager.default.fileExists(atPath: target.path) { continue }
             let url = URL(string: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/\(TinyASRPack.revision)/models/\(item.file).gz")!
-            let (archive, response) = try await URLSession.shared.download(from: url)
+            let (stream, response) = try await URLSession.shared.bytes(from: url)
+            defer { stream.task.cancel() }
             guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
-            let data = try item.unpack(Data(contentsOf: archive, options: .mappedIfSafe))
+            let archive = try await item.readArchive(stream, response: response)
+            let data = try item.unpack(archive)
             try Task.checkCancellation()
             try data.write(to: target, options: .atomic)
         }

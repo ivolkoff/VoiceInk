@@ -21,6 +21,7 @@ class VoiceInkEngine: NSObject, ObservableObject {
     var recordedFile: URL? = nil
     var pendingSelectionEditTask: Task<SelectionEditCapture?, Never>?
     private var recordingTargetApp: NSRunningApplication?
+    private var pendingModelSelection: Task<Bool, Never>?
     /// Model preload + context capture at recording start; cancelled at session end so a
     /// late capture can't repopulate contexts the teardown just cleared.
     private var sessionPreloadTask: Task<Void, Never>?
@@ -112,11 +113,18 @@ class VoiceInkEngine: NSObject, ObservableObject {
 
         if recordingState == .recording {
             let targetApp = recordingTargetApp
+            let selection = pendingModelSelection
+            pendingModelSelection = nil
             activeRecordingStartID = nil
             partialTranscript = ""
             recordingState = .transcribing
             await recorder.recordReleaseTail { self.shouldCancelRecording }
             await recorder.stopRecording()
+            if await selection?.value == false {
+                shouldCancelRecording = true
+                recorder.onAudioChunk = nil
+                await recorderUIManager?.dismissMiniRecorder()
+            }
 
             if let recordedFile {
                 if !shouldCancelRecording {
@@ -205,6 +213,11 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                 return
                             }
 
+                            let selection = Task { @MainActor in
+                                await ActiveWindowService.shared.applyConfiguration(powerModeId: powerModeId)
+                                return self.transcriptionModelManager.currentTranscriptionModel != nil
+                            }
+                            self.pendingModelSelection = selection
                             self.recordingState = .recording
                             self.logger.notice("toggleRecord: recording started successfully, state=recording")
 
@@ -221,13 +234,17 @@ class VoiceInkEngine: NSObject, ObservableObject {
                                 Task { SelectionEditService.capture(isProviderConfigured: service.isConfigured) }
                             }
 
-                            await ActiveWindowService.shared.applyConfiguration(powerModeId: powerModeId)
-
-                            // A cancel during that await already ran the session teardown;
-                            // a configuration applied after it must not leave an orphaned
-                            // power-mode session with switched settings and no recording.
-                            if self.shouldCancelRecording {
-                                await self.finishRecorderSession()
+                            let selected = await selection.value
+                            guard self.activeRecordingStartID == startID else {
+                                if self.shouldCancelRecording { await self.finishRecorderSession() }
+                                return
+                            }
+                            self.pendingModelSelection = nil
+                            guard selected else {
+                                self.recorder.onAudioChunk = nil
+                                await self.cancelRecording()
+                                await self.recorderUIManager?.dismissMiniRecorder()
+                                return
                             }
 
                             if self.recordingState == .recording,
